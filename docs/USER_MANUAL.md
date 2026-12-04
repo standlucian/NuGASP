@@ -44,19 +44,21 @@
     - [5.3 Interactive Peak Integration Workflows (`AJ`, `CJ`, `CI`, `CB` & `Int` Dialog)](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)
     - [5.4 Mathematical Formulation, Statistical Moments & Error Propagation](#54-mathematical-formulation-statistical-moments--error-propagation)
     - [5.5 Output Report Logging](#55-output-report-logging)
-- [6. Standard Energy & Efficiency Calibration](#6-standard-energy--efficiency-calibration)
-    - [6.1 Calibration Physics Formulation](#61-calibration-physics-formulation)
-    - [6.2 Fast 2-Point Calibration Routine (K)](#62-fast-2-point-calibration-routine-k)
-    - [6.3 Full Polynomial Calibration Dialog (DK)](#63-full-polynomial-calibration-dialog-dk)
-    - [6.4 Automated Standard Radioisotope Calibration (AK)](#64-automated-standard-radioisotope-calibration-ak)
-    - [6.5 Detector Full-Energy Peak Efficiency Calibration (DE)](#65-detector-full-energy-peak-efficiency-calibration-de)
-- [7. Advanced Peak Fitting & Multiplet Deconvolution](#7-advanced-peak-fitting--multiplet-deconvolution)
-    - [7.1 Physical Peak Models (Gaussian & Low-Energy Tail)](#71-physical-peak-models-gaussian--low-energy-tail)
-    - [7.2 Step Backgrounds: ERFC Compton Plateau & Median Sidebands](#72-step-backgrounds-erfc-compton-plateau--median-sidebands)
-    - [7.3 Poisson Maximum Likelihood Estimation vs. Least-Squares](#73-poisson-maximum-likelihood-estimation-vs-least-squares)
-    - [7.4 Dynamic Peak Extent, Valley Search & Physical Capping](#74-dynamic-peak-extent-valley-search--physical-capping)
-    - [7.5 Multiplet Deconvolution & Parameter Linking/Locking](#75-multiplet-deconvolution--parameter-linkinglocking)
-    - [7.6 Goodness of Fit & Residuals Inspection](#76-goodness-of-fit--residuals-inspection)
+- [6. Advanced Peak Fitting & Multiplet Deconvolution](#6-advanced-peak-fitting--multiplet-deconvolution)
+    - [6.1 Quick Auto-Fitting at Cursor (`AG` / `Ctrl+Click`)](#61-quick-auto-fitting-at-cursor-ag--ctrlclick)
+    - [6.2 Manual & Multi-Peak Fitting (`R`, `G`, `B` + `CV` / `CG`)](#62-manual--multi-peak-fitting-r-g-b--cv--cg)
+    - [6.3 Physical Peak Models (Gaussian & Low-Energy Tail)](#63-physical-peak-models-gaussian--low-energy-tail)
+    - [6.4 Step Backgrounds: ERFC Compton Plateau & Median Sidebands](#64-step-backgrounds-erfc-compton-plateau--median-sidebands)
+    - [6.5 Poisson Maximum Likelihood Estimation vs. Least-Squares](#65-poisson-maximum-likelihood-estimation-vs-least-squares)
+    - [6.6 Dynamic Peak Extent, Valley Search & Physical Capping](#66-dynamic-peak-extent-valley-search--physical-capping)
+    - [6.7 Multiplet Deconvolution & Parameter Linking/Locking](#67-multiplet-deconvolution--parameter-linkinglocking)
+    - [6.8 Goodness of Fit & Residuals Inspection](#68-goodness-of-fit--residuals-inspection)
+- [7. Standard Energy & Efficiency Calibration](#7-standard-energy--efficiency-calibration)
+    - [7.1 Calibration Physics Formulation](#71-calibration-physics-formulation)
+    - [7.2 Fast 2-Point Calibration Routine (K)](#72-fast-2-point-calibration-routine-k)
+    - [7.3 Full Polynomial Calibration Dialog (DK)](#73-full-polynomial-calibration-dialog-dk)
+    - [7.4 Automated Standard Radioisotope Calibration (AK)](#74-automated-standard-radioisotope-calibration-ak)
+    - [7.5 Detector Full-Energy Peak Efficiency Calibration (DE)](#75-detector-full-energy-peak-efficiency-calibration-de)
 - [8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)](#8-in-beam-run-by-run-drift-alignment-flagship-workflow)
     - [8.1 Physics of Thermal & Rate Gain Drifts in Long Experiments](#81-physics-of-thermal--rate-gain-drifts-in-long-experiments)
     - [8.2 Sequence Preparation & Anchor Peak Configuration](#82-sequence-preparation--anchor-peak-configuration)
@@ -812,11 +814,11 @@ NuTrackN supports flexible multi-pad canvas grids (up to **`10 × 10`** sub-pads
 ### 5.1 Placing Interactive Analysis Markers (`Spacebar`, `B`, `I`, `R`, `G`, `W`)
 All interactive markers are placed at the current mouse cursor channel on the active pad. Marker colors follow the active theme and can be customized via **`MC`** or **`Ctrl+T`**. Completed intervals for **`B`**, **`I`**, **`R`**, and **`W`** use distinct non-masking micro-stipple patterns (`dots`, `\`, `/`, `|`) so overlapping regions (such as background windows inside a fit range) remain simultaneously visible:
 
-- **`Spacebar`**: Place generic **Zoom / Calibration marker**. Used in pairs (or as a single right-hand boundary from the current left screen edge) to zoom with **`E`** ([Section 4.2](#42-horizontal-panning--zooming)), and in pairs for 2-point energy calibration via the **`Cal2P`** toolbar button ([Section 6.2](#62-fast-2-point-calibration-routine-k)).
-- **`B`**: Place **Background boundary marker**. Placed in consecutive `[left, right]` pairs; each completed pair shades a micro-stippled background estimation window used by **`CB`**, **`CJ`** ([Section 5.3](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)), and multi-peak Gaussian fits (**`CG` / `CV`** in [Chapter 7](#7-advanced-peak-fitting--multiplet-deconvolution)). Cleared with **`ZB`** and redrawn with **`MB`**.
+- **`Spacebar`**: Place generic **Zoom / Calibration marker**. Used in pairs (or as a single right-hand boundary from the current left screen edge) to zoom with **`E`** ([Section 4.2](#42-horizontal-panning--zooming)), and in pairs for 2-point energy calibration via the **`Cal2P`** toolbar button ([Section 7.2](#72-fast-2-point-calibration-routine-k)).
+- **`B`**: Place **Background boundary marker**. Placed in consecutive `[left, right]` pairs; each completed pair shades a micro-stippled background estimation window used by **`CB`**, **`CJ`** ([Section 5.3](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)), and multi-peak Gaussian fits (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)). Cleared with **`ZB`** and redrawn with **`MB`**.
 - **`I`**: Place **Integration ROI boundary marker**. Placed in consecutive `[left, right]` pairs (shading the ROI interval) around photopeaks for gross (**`CI`**) and net background-subtracted (**`CJ`**) peak integration ([Section 5.3](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)). Cleared with **`ZI`** and redrawn with **`MI`**.
-- **`R`**: Place **Fitting Range boundary marker**. Up to two `R` markers define and shade the active `[left, right]` fitting window for multi-peak Gaussian deconvolution (**`CG` / `CV`** in [Chapter 7](#7-advanced-peak-fitting--multiplet-deconvolution)) or quick 2-peak calibration via the **`K`** shortcut ([Section 6.2](#62-fast-2-point-calibration-routine-k)). Cleared with **`ZR`** and redrawn with **`MR`**.
-- **`G` (or `+`)** and **`-`**: Place or remove a **Gaussian Peak Centroid marker**. Pressing **`G`** or **`+`** drops an initial peak centroid seed at the cursor for multi-peak Gaussian fitting (**`CG` / `CV`** in [Chapter 7](#7-advanced-peak-fitting--multiplet-deconvolution)); pressing **`-`** deletes the `G` marker closest to the cursor. All `G` markers are cleared with **`ZG`** and redrawn with **`MG`**.
+- **`R`**: Place **Fitting Range boundary marker**. Up to two `R` markers define and shade the active `[left, right]` fitting window for multi-peak Gaussian deconvolution (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)) or quick 2-peak calibration via the **`K`** shortcut ([Section 7.2](#72-fast-2-point-calibration-routine-k)). Cleared with **`ZR`** and redrawn with **`MR`**.
+- **`G` (or `+`)** and **`-`**: Place or remove a **Gaussian Peak Centroid marker**. Pressing **`G`** or **`+`** drops an initial peak centroid seed at the cursor for multi-peak Gaussian fitting (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)); pressing **`-`** deletes the `G` marker closest to the cursor. All `G` markers are cleared with **`ZG`** and redrawn with **`MG`**.
 - **`W`**: Place **Coincidence Gate window marker**. Placed in `[left, right]` pairs to shade 1D gate intervals for 2D coincidence matrix slicing ([Section 9.3](#93-coincidence-gating-cw--background-subtraction-dw)). Cleared with **`ZW`** and redrawn with **`MW`**.
 
 ### 5.2 Marker Management & Clearing
@@ -888,7 +890,7 @@ Given a photopeak bounded by a pair of integration markers ($ch_{min}$ and $ch_{
 > **Legacy Xtrackn Error-Propagation Approximations**: To preserve exact numerical compatibility with classic Xtrackn / GASPware, two standard approximations apply in the ROI moment formulas above:  
 > **(1)** The per-bin background variance term $\sigma^2(b_i) = \max(b_i, 0)$ treats the subtracted background across the ROI as having variance $\sum b_i$ (equivalent to $N_{\text{bg}} \approx N_{\text{ROI}}$—slightly conservative when $N_{\text{bg}} > N_{\text{ROI}}$ and slightly optimistic if the `B` windows are narrower than the `I` window).  
 > **(2)** The $\sigma(\text{FWHM})$ expression omits the off-center covariance cross-term between $M_2/M_0$ and $\delta x = M_1/M_0$ (which vanishes when the peak is centered in the ROI, $\delta x = 0$).  
-> For publication-grade uncertainties on asymmetric or overlapping peaks, use the full maximum-likelihood Gaussian fit (**`CG` / `CV`** in [Chapter 7](#7-advanced-peak-fitting--multiplet-deconvolution)).
+> For publication-grade uncertainties on asymmetric or overlapping peaks, use the full maximum-likelihood Gaussian fit (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)).
 
 ### 5.5 Output Report Logging
 Use **`DF`** (or alias **`DL`**, or the checkable **`Rec`** toolbar button) to open a destination calculation logfile (prompting **Append / Overwrite / Cancel** if the target file already exists). Every subsequent integration (**`CI`**, **`CJ`**, **`AJ`**) or peak fit (**`CG`**, **`CV`**, **`AG`**) automatically appends a formatted tabular row (`Spectrum`, `Centroid`, `Width`, `Gross`, `Net`, `Bg`, `dNet`) under a timestamped session header. Use **`ZF`** (or **`ZL`**, or click **`● Rec`** again) to close the file. For full file format and workflow details, see [Section 3.8: Calculation Logfiles](#38-calculation-logfiles-df--zf--rec-button).
@@ -897,9 +899,129 @@ Use **`DF`** (or alias **`DL`**, or the checkable **`Rec`** toolbar button) to o
 
 ---
 
-## 6. Standard Energy & Efficiency Calibration
+## 6. Advanced Peak Fitting & Multiplet Deconvolution
 
-### 6.1 Calibration Physics Formulation
+### 6.1 Quick Auto-Fitting at Cursor (`AG` / `Ctrl+Click`)
+For fast, single-step Gaussian fitting of an isolated photopeak without manually placing markers, hover over the peak and press **`AG`**, or hold **`Ctrl` and Left-Click** directly on the peak (which also updates the live **`AutoFit Target`** HUD preview). NuTrackN executes a six-stage automated fitting pipeline:
+
+1. **Apex Refinement & Valley Walk (3-Point Triangular Probe)**:
+    - To locate the peak boundaries without being fooled by single-channel Poisson noise, NuTrackN evaluates a temporary 3-point triangular smoothing probe (the underlying histogram data is never modified):
+      $$S(b) = \frac{y_{b-1} + 2 y_b + y_{b+1}}{4}$$
+    - Starting from the clicked bin, it snaps to the local smoothed maximum $b_{\text{apex}}$ within $\pm 8$ bins, then walks outward left and right (up to $\pm 50$ bins) until $S(b)$ rises for two consecutive bins, identifying the left and right valley minima.
+    - It adds 3 channels of background padding beyond each valley (enforcing a minimum window of 10 bins) to establish the initial fit window $[x_{\min}, x_{\max}]$.
+
+2. **Robust Median Sidebands & Automatic Compton Step Selection**:
+    - Using the initial width estimate $\sigma_0 = \max\!\left(0.4,\; \frac{x_{\max} - x_{\min}}{6}\right)$ and an amplitude-dependent peak-exclusion half-width $n_\sigma = \operatorname{clamp}\!\left(\sqrt{2 \ln \max(10, A_0)},\; 2.0,\; 3.5\right)$, NuTrackN locates the local background valleys outside the peak core and computes 3-bin median levels $B_L$ (left) and $B_R$ (right).
+    - It estimates a physically capped Compton step height:
+      $$S_0 = \min\!\left(\max(0,\; B_L - B_R),\; 0.05\,A_0\right)$$
+    - **Collinearity-Free Model Selection**: If $S_0 \ge 1.5$ counts and $A_0 \ge 25$ counts (and the background is not user-fixed), NuTrackN enables the **ERFC Compton step** while fixing the linear slope to $m = 0$ (preventing slope–step collinearity). Otherwise, it fixes $S = 0$ and fits a **linear background** $m x + c$.
+
+3. **Composite Fit Model & Poisson Maximum Likelihood Optimization**:
+    - NuTrackN fits the raw bin counts over $[x_{\min}, x_{\max}]$ with the 6-parameter Gaussian + Linear + ERFC Compton Step model:
+      $$f(x) = A \exp\!\left(-\frac{(x - \mu)^2}{2\sigma^2}\right) + \underbrace{m x + c + \frac{S}{2}\,\operatorname{erfc}\!\left(\frac{x - \mu}{\sqrt{2}\,\sigma}\right)}_{B(x)}$$
+    - Optimization uses CERN ROOT's **Poisson Maximum Likelihood with bin integration** (`"Q R S I L"`), automatically falling back to Minuit-improved least squares (`"Q M R S"`) if likelihood convergence fails.
+
+4. **Adaptive Window Expansion**:
+    - If the fitted peak turns out broader than the initial valley window ($2.5 \cdot \text{FWHM} > x_{\max} - x_{\min}$), NuTrackN automatically widens the fit range to $[\mu - 3\,\text{FWHM},\; \mu + 3\,\text{FWHM}]$ and re-runs the fit so the peak tails and baseline are cleanly anchored.
+
+5. **Net Peak Area & Exact Analytic Uncertainty Propagation**:
+    - From the converged parameters and Minuit covariance matrix, NuTrackN computes $\text{FWHM} = 2.35482\,\sigma$, the net area $N = \int_{x_{\min}}^{x_{\max}} [f(x) - B(x)]\,dx$, and the exact closed-form Gaussian area uncertainty:
+      $$\sigma_N = \sqrt{2\pi\left[\sigma^2\,\operatorname{Var}(A) + A^2\,\operatorname{Var}(\sigma) + 2 A \sigma\,\operatorname{Cov}(A, \sigma)\right]}$$
+
+6. **Visual Overlay, Logging & Live Refinement (`AutoFit Parameters` Dialog)**:
+    - NuTrackN draws the smooth 500-point fit curve, background curve, and centroid label on the canvas, prints the summary table to the console/terminal/disk log, and writes a row to any active **`DF` / `Rec`** calculation logfile.
+    - A floating, theme-matched **AutoFit Parameters** window opens in the top-right corner of the canvas showing reduced $\chi^2/\text{NDF}$, mean relative residual, and interactive controls to toggle **Use Compton step (ERFC)** or lock/edit background (`A1`, `A0`, `Step (S)`) and peak (`Centroid`, `Amplitude`, `Width`) parameters—any change automatically triggers a live refit after a 1-second debounce.
+
+![AutoFit Parameters Dialog](images/Autofit%20Parameters.png)
+
+### 6.2 Manual & Multi-Peak Fitting (`R`, `G`, `B` + `CV` / `CG`)
+When fitting overlapping multiplets, wide peaks, or regions requiring explicit control over the fit window and background sidebands:
+
+1. **Mark the Fit Range (`R`)**: Place two **`R`** markers enclosing the entire peak or multiplet cluster (`ZR` clears `R` markers; `MR` redraws them).
+2. **Place Peak Centroid Seeds (`G` / `+` and `-`)**: Hover over each visible peak apex inside the `R` window and press **`G`** (or **`+`**) to drop a Gaussian seed marker at the exact sub-channel cursor position (supporting fractional positions for tight doublets, while `R` and `B` snap to integer bin boundaries). Press **`-`** to delete the nearest `G` marker to the cursor (`ZG` clears all `G` markers). *(Any `G` marker outside the `[R_min, R_max]` range is automatically discarded before fitting.)*
+3. **Mark Background Sidebands (`B`, Optional)**: Place one or more **`B`** pairs on flat background regions flanking the fit window (`ZB` clears `B` markers). If no **`B`** markers are placed, NuTrackN follows classic GASPware behavior by estimating the initial linear baseline from robust 3-bin medians at the left and right `R` boundaries.
+4. **Run the Fit (`CV`, `CG`, or `Fit` Toolbar Button)**: Press **`CV`** or **`CG`** (or click **`Fit`** on the toolbar) to fit all seeded peaks simultaneously. NuTrackN draws the composite fit curve, long-dashed individual peak components (for multiplets), baseline, and peak labels—while clearing the `R` hatching underneath the fit curve so the spectrum and components remain unobstructed—prints the results table to the console/terminal/disk log, and opens the floating **Multi-Peak Fit Parameters** dialog.
+5. **Interactive Constraints, Compton Step & Background Method**: Inside **Multi-Peak Fit Parameters**, you can:
+    - Select the **Init Method** for explicit `B` sidebands (**OLS (Default)**, **2-Pass IRLS**, or **Poisson WLS (`1/y`)**).
+    - Toggle **Use Compton step (ERFC)** (unchecked by default) to switch from a linear baseline to a flat baseline plus an amplitude-weighted ERFC Compton step $B_{\text{step}}(x) = \frac{S}{2}\sum_{i=1}^{N}\frac{A_i}{\sum_j A_j}\operatorname{erfc}\!\left(\frac{x - \mu_i}{\sqrt{2}\sigma_i}\right)$. When two-sided `B` markers are placed, the baseline and step height are anchored directly to the left and right `B` sideband medians.
+    - Check **Fix background parameters** to lock or manually edit the slope (`A1`), intercept (`A0`), and step height (`Step (S)`).
+    - Toggle **Uncouple width** to allow each peak in a multiplet to have an independent width ($\sigma_k$) instead of sharing a common $\sigma$.
+    - Lock individual peak **Centroid**, **Amplitude**, or **Width** values and let the remaining parameters refit automatically.
+6. **Clean Up Markers**: Press **`ZV`** to clear `B`, `R`, and `G` markers from memory (and **`=`** to clear the visual overlays), or press **`MV`** to redraw `B` + `R` + `G` if they were erased visually with **`=`**.
+
+![Multi-Peak Fit with Compton Step and Parameters Dialog](images/Multi-peak%20fit.png)
+
+### 6.3 Physical Peak Models (Gaussian & Low-Energy Tail)
+In semiconductor gamma detectors (HPGe, Si(Li)), incomplete charge collection due to crystal impurities or radiation damage causes low-energy peak tailing. NuTrackN models photopeaks with two primary response functions:
+
+1. **Symmetric Gaussian Model**:
+   $$g(x) = A \cdot \exp\left( -\frac{1}{2}\left(\frac{x - x_0}{\sigma}\right)^2 \right)$$
+   where $A$ is peak amplitude, $x_0$ is centroid channel, and $\sigma$ is Gaussian dispersion ($\text{FWHM} = 2.35482 \cdot \sigma$).
+
+2. **Skewed Gaussian with Exponential Low-Energy Tail**:
+   $$f(x) = \begin{cases} 
+      A \cdot \exp\left( -\frac{(x - x_0)^2}{2\sigma^2} \right) & \text{for } x \ge x_0 - t \cdot \sigma \\
+      A \cdot \exp\left( \frac{t^2}{2} + \frac{t(x - x_0)}{\sigma} \right) & \text{for } x < x_0 - t \cdot \sigma 
+   \end{cases}$$
+   where $t > 0$ specifies the join point in units of standard deviation $\sigma$.
+
+### 6.4 Step Backgrounds: ERFC Compton Plateau & Median Sidebands
+Beneath every gamma photopeak lies a background shelf on the **low-energy (left) side** caused by small-angle / multiple-Compton escape and incomplete charge collection (distinct from the single-scatter Compton edge much lower in energy). Because such events can deposit any energy up to the full-energy cutoff $E_\gamma$—forming a sharp Heaviside step $S \cdot \Theta(x_0 - x)$—convolving that step with the detector's Gaussian resolution ($\sigma$) produces an analytic complementary error function ($\operatorname{erfc}$) whose 50% transition lies **directly beneath the peak centroid $x_0$**:
+
+$$B(x) = m \cdot x + c + S \cdot \frac{1}{2} \operatorname{erfc}\left( \frac{x - x_0}{\sqrt{2}\sigma} \right)$$
+where:
+- $m$: Background slope across the ROI (fixed to $0$ when the step is active in AutoFit).
+- $c$: Baseline offset on the high-energy (right) side of the peak.
+- $S$: Photopeak step amplitude (elevating the left-hand shelf to $c + S$).
+
+```
+Counts
+  ^                   Photopeak Apex (x0)
+  │                         /\
+  │                        /  \
+  │                       /    \
+  │  Left Shelf (c + S)  /      \
+  │  ───────────────────╮        \
+  │                 S   │ (erfc)  \
+  │                     ╰──────────\────────────── Right Baseline (c)
+  └─────────────────────────┴─────────────────────────> Channel (x)
+                            x0
+```
+
+> [!NOTE]
+> To eliminate mathematical collinearity between the linear slope ($m$) and step amplitude ($S$) that can produce unphysical "sawtooth" baseline artifacts, AutoFit (`AG` / `Ctrl+Click`) estimates sidebands via 3-bin medians, caps the initial step to $S_0 \le 0.05 \cdot A_0$, and fixes $m = 0$ whenever the ERFC step is active.
+
+### 6.5 Poisson Maximum Likelihood Estimation vs. Least-Squares
+Standard $\chi^2$ minimizations assume Gaussian-distributed count errors ($\sigma_i = \sqrt{C_i}$). For low-statistics peaks ($C_i < 20$ counts/bin), this approximation fails and produces a systematic negative bias in peak area.
+
+NuTrackN implements **Poisson Maximum Likelihood Estimation** (ROOT option `"L"` with `"I"` bin integration). Given measured bin counts $y_i$ and model expectation $\mu_i(p)$:
+$$\ln L(p) = \sum_{i=1}^M \left[ y_i \ln \mu_i(p) - \mu_i(p) - \ln(y_i!) \right]$$
+Minimizing the objective function $-2 \ln L$ guarantees unbiased centroid and area convergence even on weak peaks with zero-count bins. If likelihood optimization fails due to extreme background conditions, the engine automatically falls back to Minuit-improved least-squares (`"Q M R S"`).
+
+### 6.6 Dynamic Peak Extent, Valley Search & Physical Capping
+When fitting peaks in congested regions:
+- **Outward Valley Search**: Starting from the centroid, the fitting routine searches left and right for local minima (valleys).
+- **Dynamic Extent Window**: The fitting boundaries automatically contract if an adjacent doublet peak is detected, preventing the baseline from absorbing neighboring photopeaks.
+
+### 6.7 Multiplet Deconvolution & Parameter Linking/Locking
+To deconvolute overlapping multiplets:
+1. Place Fit Range markers (**`R`**) enclosing the entire cluster.
+2. Place centroid markers (**`G`** or **`+`**) on each visible apex.
+3. Press **`CV`** to execute the multi-component fit.
+4. Open the **Fit Parameters Dialog (`DG`)** to configure constraints:
+   - **Link Widths**: Enforce identical $\sigma$ across all peaks in the multiplet ($\sigma_1 = \sigma_2 = \dots = \sigma_k$).
+   - **Lock Centroid / Width**: Fix specific parameters to known values (e.g., from literature line separation) while allowing peak areas to float freely.
+
+### 6.8 Goodness of Fit & Residuals Inspection
+Upon convergence, NuTrackN computes the reduced chi-square:
+$$\chi^2 / \text{NDF} = \frac{1}{M - K} \sum_{i=1}^M \frac{(y_i - \mu_i)^2}{\mu_i}$$
+where $M$ is the number of fitted channels and $K$ is the number of free parameters. The interactive parameter table highlights fits with $\chi^2/\text{NDF} \le 1.8$ in green, while elevated values indicate unresolved multiplets or non-standard baseline behavior.
+
+---
+
+## 7. Standard Energy & Efficiency Calibration
+
+### 7.1 Calibration Physics Formulation
 Spectroscopy channel numbers ($ch$) are mapped to physical gamma-ray energies ($E$, in keV) using a polynomial calibration model:
 $$E(ch) = a_0 + a_1 \cdot ch + a_2 \cdot ch^2$$
 where:
@@ -911,13 +1033,13 @@ The detector energy resolution (Full Width at Half Maximum) is parameterized as 
 $$\text{FWHM}^2(E) = w_0 + w_1 \cdot E + w_2 \cdot E^2$$
 accounting for electronic noise ($w_0$), charge collection statistics / Fano factor ($w_1$), and incomplete charge collection ($w_2$).
 
-### 6.2 Fast 2-Point Calibration Routine (`K`)
+### 7.2 Fast 2-Point Calibration Routine (`K`)
 For quick experimental checks during setup:
 1. Place markers on two known photopeaks (e.g., the 511.0 keV positron annihilation line and 1274.5 keV $^{22}\text{Na}$ line).
 2. Press **`K`** and enter the two literature energies when prompted.
 3. NuTrackN calculates $a_0$ and $a_1$ instantaneously and updates the canvas axis readout to keV.
 
-### 6.3 Full Polynomial Calibration Dialog (`DK`)
+### 7.3 Full Polynomial Calibration Dialog (`DK`)
 Press **`DK`** to open the interactive Polynomial Calibration Manager:
 1. Add calibration points $(ch_i, E_{lit, i})$ manually or by clicking peaks.
 2. Select polynomial degree (Linear: 1, Quadratic: 2).
@@ -926,7 +1048,7 @@ Press **`DK`** to open the interactive Polynomial Calibration Manager:
 4. Review the parameter correlation matrix and fit residuals $\Delta E_i = E_{lit, i} - E_{calc, i}$.
 5. Click **Save Calibration** to export to an ASCII `.mcal` file.
 
-### 6.4 Automated Standard Radioisotope Calibration (`AK`)
+### 7.4 Automated Standard Radioisotope Calibration (`AK`)
 Press **`AK`** to open the Automated Calibration Engine:
 1. Select the calibration standard source from the catalog:
    - **$^{60}\text{Co}$**: 1173.228 keV, 1332.492 keV
@@ -935,7 +1057,7 @@ Press **`AK`** to open the Automated Calibration Engine:
    - **$^{152}\text{Eu}$**: Multi-line standard (121.8 through 1408.0 keV)
 2. NuTrackN executes an automated peak hunt, identifies characteristic energy spacing ratios, associates peaks with literature lines, and fits the calibration polynomial automatically.
 
-### 6.5 Detector Full-Energy Peak Efficiency Calibration (`DE`)
+### 7.5 Detector Full-Energy Peak Efficiency Calibration (`DE`)
 The absolute full-energy peak efficiency at energy $E_γ$ is determined from standard calibrated radioactive sources:
 $$\epsilon(E_γ) = \frac{N_{net}(E_γ)}{A_{act} \cdot I_γ \cdot t_{live}}$$
 where:
@@ -951,77 +1073,6 @@ Press **`DE`** to open the **Efficiency Calibration Dialog**:
      $$\ln \epsilon = \sum_{k=0}^n c_k (\ln E)^k$$
   2. **Dual-Regime Power Law**: Combining low-energy absorption and high-energy pair production regimes.
 - Click **Apply** to bind the efficiency calibration to the active session. Unknown sample activities are then calculated automatically from measured peak areas.
-
----
-
-## 7. Advanced Peak Fitting & Multiplet Deconvolution
-
-### 7.1 Physical Peak Models (Gaussian & Low-Energy Tail)
-In semiconductor gamma detectors (HPGe, Si(Li)), incomplete charge collection due to crystal impurities or radiation damage causes low-energy peak tailing. NuTrackN models photopeaks with two primary response functions:
-
-1. **Symmetric Gaussian Model**:
-   $$g(x) = A \cdot \exp\left( -\frac{1}{2}\left(\frac{x - x_0}{\sigma}\right)^2 \right)$$
-   where $A$ is peak amplitude, $x_0$ is centroid channel, and $\sigma$ is Gaussian dispersion ($\text{FWHM} = 2.35482 \cdot \sigma$).
-
-2. **Skewed Gaussian with Exponential Low-Energy Tail**:
-   $$f(x) = \begin{cases} 
-      A \cdot \exp\left( -\frac{(x - x_0)^2}{2\sigma^2} \right) & \text{for } x \ge x_0 - t \cdot \sigma \\
-      A \cdot \exp\left( \frac{t^2}{2} + \frac{t(x - x_0)}{\sigma} \right) & \text{for } x < x_0 - t \cdot \sigma 
-   \end{cases}$$
-   where $t > 0$ specifies the join point in units of standard deviation $\sigma$.
-
-### 7.2 Step Backgrounds: ERFC Compton Plateau & Median Sidebands
-Beneath every gamma photopeak lies a step in the background caused by multiple Compton scattering of photons that escape the detector before depositing full energy. NuTrackN models this background using an analytic complementary error function ($\text{erfc}$):
-
-$$B(x) = m \cdot x + c + S \cdot \frac{1}{2} \text{erfc}\left( \frac{x - x_0}{\sqrt{2}\sigma} \right)$$
-where:
-- $m$: Background slope across the ROI.
-- $c$: Baseline offset.
-- $S$: Compton step amplitude.
-
-```
-Counts
-  ^                 Photopeak Apex
-  │                      /\
-  │                     /  \
-  │                    /    \
-  │  Compton Step     /      \
-  │  ─────────┐      /        \
-  │      S    │     /          \
-  │           └────/            \────────────── Baseline (Right)
-  │               /              \
-  └───────────────────────────────────────────────────> Channel (x)
-                   <── x0 ──>
-```
-
-> [!NOTE]
-> To eliminate mathematical collinearity between the slope ($m$) and step parameter ($S$) that can produce unphysical "sawtooth" baseline artifacts, NuTrackN employs robust median sidebands and dynamically caps the physical step height to a fraction of the raw peak amplitude ($S \le 0.15 \cdot A$).
-
-### 7.3 Poisson Maximum Likelihood Estimation vs. Least-Squares
-Standard $\chi^2$ minimizations assume Gaussian-distributed count errors ($\sigma_i = \sqrt{C_i}$). For low-statistics peaks ($C_i < 20$ counts/bin), this approximation fails and produces a systematic negative bias in peak area.
-
-NuTrackN implements **Poisson Maximum Likelihood Estimation** (ROOT option `"L"` with `"I"` bin integration). Given measured bin counts $y_i$ and model expectation $\mu_i(p)$:
-$$\ln L(p) = \sum_{i=1}^M \left[ y_i \ln \mu_i(p) - \mu_i(p) - \ln(y_i!) \right]$$
-Minimizing the objective function $-2 \ln L$ guarantees unbiased centroid and area convergence even on weak peaks with zero-count bins. If likelihood optimization fails due to extreme background conditions, the engine automatically falls back to Minuit-improved least-squares (`"Q M R S"`).
-
-### 7.4 Dynamic Peak Extent, Valley Search & Physical Capping
-When fitting peaks in congested regions:
-- **Outward Valley Search**: Starting from the centroid, the fitting routine searches left and right for local minima (valleys).
-- **Dynamic Extent Window**: The fitting boundaries automatically contract if an adjacent doublet peak is detected, preventing the baseline from absorbing neighboring photopeaks.
-
-### 7.5 Multiplet Deconvolution & Parameter Linking/Locking
-To deconvolute overlapping multiplets:
-1. Place Fit Range markers (**`R`**) enclosing the entire cluster.
-2. Place centroid markers (**`G`** or **`+`**) on each visible apex.
-3. Press **`CV`** to execute the multi-component fit.
-4. Open the **Fit Parameters Dialog (`DG`)** to configure constraints:
-   - **Link Widths**: Enforce identical $\sigma$ across all peaks in the multiplet ($\sigma_1 = \sigma_2 = \dots = \sigma_k$).
-   - **Lock Centroid / Width**: Fix specific parameters to known values (e.g., from literature line separation) while allowing peak areas to float freely.
-
-### 7.6 Goodness of Fit & Residuals Inspection
-Upon convergence, NuTrackN computes the reduced chi-square:
-$$\chi^2 / \text{NDF} = \frac{1}{M - K} \sum_{i=1}^M \frac{(y_i - \mu_i)^2}{\mu_i}$$
-where $M$ is the number of fitted channels and $K$ is the number of free parameters. The interactive parameter table highlights fits with $\chi^2/\text{NDF} \le 1.8$ in green, while elevated values indicate unresolved multiplets or non-standard baseline behavior.
 
 ---
 

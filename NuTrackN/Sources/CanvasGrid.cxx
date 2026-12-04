@@ -562,6 +562,8 @@ void QMainCanvas::DeleteCulomn()
         peakSearchCenters[z][delCol].clear();
         peakSearchHeights[z][delCol].clear();
         for (auto *obj : autoFitMarkers[z][delCol]) {
+            if (obj == gaussianWithBackgroundFunction) gaussianWithBackgroundFunction = nullptr;
+            if (obj == backgroundFunction) backgroundFunction = nullptr;
             delete obj;
         }
         autoFitMarkers[z][delCol].clear();
@@ -682,6 +684,8 @@ void QMainCanvas::DeleteLine()
         peakSearchCenters[delRow][g].clear();
         peakSearchHeights[delRow][g].clear();
         for (auto *obj : autoFitMarkers[delRow][g]) {
+            if (obj == gaussianWithBackgroundFunction) gaussianWithBackgroundFunction = nullptr;
+            if (obj == backgroundFunction) backgroundFunction = nullptr;
             delete obj;
         }
         autoFitMarkers[delRow][g].clear();

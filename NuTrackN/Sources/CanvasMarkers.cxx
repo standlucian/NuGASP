@@ -14,10 +14,75 @@
 #include <TVirtualPad.h>
 #include <TColor.h>
 #include <QTimer>
+#include <cmath>
+#include <algorithm>
 
 static inline Color_t toMarkerColor(const QColor &c) {
     return TColor::GetColor(c.name().toUtf8().constData());
 }
+
+// Dynamic full-height vertical marker line that adapts to the active pad's exact
+// visible Y-frame on every Paint() call (linear or log), preventing top cut-off on
+// zoom-out and 16-bit X11 coordinate overflow on deep zoom-in.
+class FullHeightMarkerLine : public TLine {
+public:
+    FullHeightMarkerLine(Double_t x, Double_t y1, Double_t y2)
+        : TLine(x, y1, x, y2), fOrigX(x) {}
+
+    void Paint(Option_t *option = "") override {
+        if (gPad) {
+            const bool isLogX = (gPad->GetLogx() != 0);
+            const bool isLogY = (gPad->GetLogy() != 0);
+            const Double_t xMin = isLogX ? std::pow(10.0, gPad->GetUxmin()) : gPad->GetUxmin();
+            const Double_t xMax = isLogX ? std::pow(10.0, gPad->GetUxmax()) : gPad->GetUxmax();
+            if (fOrigX < xMin || fOrigX > xMax) return;
+            const Double_t y1 = isLogY ? std::pow(10.0, gPad->GetUymin()) : gPad->GetUymin();
+            const Double_t y2 = isLogY ? std::pow(10.0, gPad->GetUymax()) : gPad->GetUymax();
+            SetX1(fOrigX);
+            SetX2(fOrigX);
+            SetY1(y1);
+            SetY2(y2);
+        }
+        TLine::Paint(option);
+    }
+
+private:
+    Double_t fOrigX{0.0};
+};
+
+// Dynamic full-height shaded interval box that clamps both X and Y to the active
+// pad's visible frame on every Paint() call, preventing stipple/hatching from
+// disappearing due to 16-bit X11 pixel coordinate overflow during zooming.
+class FullHeightMarkerBox : public TBox {
+public:
+    FullHeightMarkerBox(Double_t x1, Double_t y1, Double_t x2, Double_t y2)
+        : TBox(std::min(x1, x2), y1, std::max(x1, x2), y2),
+          fOrigX1(std::min(x1, x2)),
+          fOrigX2(std::max(x1, x2)) {}
+
+    void Paint(Option_t *option = "") override {
+        if (gPad) {
+            const bool isLogX = (gPad->GetLogx() != 0);
+            const bool isLogY = (gPad->GetLogy() != 0);
+            const Double_t xMin = isLogX ? std::pow(10.0, gPad->GetUxmin()) : gPad->GetUxmin();
+            const Double_t xMax = isLogX ? std::pow(10.0, gPad->GetUxmax()) : gPad->GetUxmax();
+            const Double_t cx1 = std::max(fOrigX1, xMin);
+            const Double_t cx2 = std::min(fOrigX2, xMax);
+            if (cx2 <= cx1) return;
+            const Double_t y1 = isLogY ? std::pow(10.0, gPad->GetUymin()) : gPad->GetUymin();
+            const Double_t y2 = isLogY ? std::pow(10.0, gPad->GetUymax()) : gPad->GetUymax();
+            SetX1(cx1);
+            SetX2(cx2);
+            SetY1(y1);
+            SetY2(y2);
+        }
+        TBox::Paint(option);
+    }
+
+private:
+    Double_t fOrigX1{0.0};
+    Double_t fOrigX2{0.0};
+};
 
 static inline TVirtualPad* activateSelectedPadAndGetMarkerYBounds(
     TCanvas *rootCanvas,
@@ -37,18 +102,14 @@ static inline TVirtualPad* activateSelectedPadAndGetMarkerYBounds(
     }
     const bool isLog = (pad && pad->GetLogy() != 0);
 
-    const Double_t histVisMax = hist ? hist->GetMaximum() : 0.0;
-    const Double_t histFullMax = hist ? hist->GetBinContent(hist->GetMaximumBin()) : 0.0;
-    yMaxOut = std::max(histVisMax, histFullMax) * 1.25;
-    if (yMaxOut <= 0.0) {
-        yMaxOut = isLog ? 10.0 : 100.0;
+    if (pad) {
+        yMinOut = isLog ? std::pow(10.0, pad->GetUymin()) : pad->GetUymin();
+        yMaxOut = isLog ? std::pow(10.0, pad->GetUymax()) : pad->GetUymax();
     }
-
-    const Double_t hMin = hist ? hist->GetMinimum() : 0.0;
-    if (isLog) {
-        yMinOut = (hMin > 0.0 && hMin != -1111.0) ? hMin : 0.5;
-    } else {
-        yMinOut = (hMin != -1111.0 && hMin < 0.0) ? hMin : 0.0;
+    if (!pad || yMaxOut <= yMinOut) {
+        const Double_t histVisMax = hist ? hist->GetMaximum() : 100.0;
+        yMaxOut = (histVisMax > 0.0) ? histVisMax : (isLog ? 10.0 : 100.0);
+        yMinOut = isLog ? 0.5 : 0.0;
     }
     return pad;
 }
@@ -64,7 +125,7 @@ static inline void drawShadedMarkerInterval(
 {
     const Double_t minX = std::min(x1, x2);
     const Double_t maxX = std::max(x1, x2);
-    TBox *area = new TBox(minX, yMin, maxX, yMax);
+    FullHeightMarkerBox *area = new FullHeightMarkerBox(minX, yMin, maxX, yMax);
     area->SetFillColor(color);
     area->SetFillStyle(fillStyle);
     area->SetLineColor(color);
@@ -104,7 +165,7 @@ void QMainCanvas::addSpaceBarMarker(Int_t x, Int_t y)
         hist, yMin, yMax);
 
     // Create a vertical marker line and draw it over the spectrum at channel coordinate
-    TLine *spacebarLine = new TLine(ch, yMin, ch, yMax);
+    TLine *spacebarLine = new FullHeightMarkerLine(ch, yMin, yMax);
     spacebarLine->SetLineColor(toMarkerColor(Design::getZoomMarkerColor()));
     spacebarLine->SetLineWidth(2);
     spacebarLine->Draw("same");
@@ -229,7 +290,7 @@ void QMainCanvas::areaFunctionWithBackground(bool openDialog, bool logResult, bo
         const Double_t xEnd   = *maxIt;
         TLine *backgroundLine = new TLine(xStart, slope * xStart + addition,
                                           xEnd,   slope * xEnd   + addition);
-        backgroundLine->SetLineColor(toMarkerColor(Design::getBackgroundMarkerColor()));
+        backgroundLine->SetLineColor(toMarkerColor(Design::getBackgroundCurveColor()));
         backgroundLine->SetLineWidth(2);
         backgroundLine->Draw("same");
         listOfObjectsDrawnOnScreen.Add(backgroundLine);
@@ -336,8 +397,7 @@ void QMainCanvas::addBackgroundMarker(Int_t x, Int_t y)
     // When placing the second marker of a pair, ensure previous boundary is redrawn
     if (background_markers.size() % 2 == 0 && !background_markers.empty()) {
         const std::size_t i = background_markers.size();
-        TLine *backgroundLineSecond = new TLine(background_markers[i - 2], yMin,
-                                                background_markers[i - 2], yMax);
+        TLine *backgroundLineSecond = new FullHeightMarkerLine(background_markers[i - 2], yMin, yMax);
         backgroundLineSecond->SetLineColor(bgCol);
         backgroundLineSecond->SetLineWidth(2);
         backgroundLineSecond->Draw("same");
@@ -345,7 +405,7 @@ void QMainCanvas::addBackgroundMarker(Int_t x, Int_t y)
     }
 
     // Draw vertical boundary line at current clicked position
-    TLine *backgroundLine = new TLine(ch, yMin, ch, yMax);
+    TLine *backgroundLine = new FullHeightMarkerLine(ch, yMin, yMax);
     backgroundLine->SetLineColor(bgCol);
     backgroundLine->SetLineWidth(2);
     backgroundLine->Draw("same");
@@ -393,15 +453,14 @@ void QMainCanvas::addIntegralMarker(Int_t x, Int_t y)
     // If second marker of pair, ensure the first is properly drawn
     if (integral_markers.size() % 2 == 0 && !integral_markers.empty()) {
         const std::size_t i = integral_markers.size();
-        TLine *integralLineSecond = new TLine(integral_markers[i - 2], yMin,
-                                              integral_markers[i - 2], yMax);
+        TLine *integralLineSecond = new FullHeightMarkerLine(integral_markers[i - 2], yMin, yMax);
         integralLineSecond->SetLineColor(intCol);
         integralLineSecond->SetLineWidth(2);
         integralLineSecond->Draw("same");
         listOfObjectsDrawnOnScreen.Add(integralLineSecond);
     }
 
-    TLine *integralLine = new TLine(ch, yMin, ch, yMax);
+    TLine *integralLine = new FullHeightMarkerLine(ch, yMin, yMax);
     integralLine->SetLineColor(intCol);
     integralLine->SetLineWidth(2);
     integralLine->Draw("same");
@@ -569,8 +628,7 @@ void QMainCanvas::showBackgroundMarkers()
 
     Color_t bgCol = toMarkerColor(Design::getBackgroundMarkerColor());
     for (std::size_t i = 0; i < background_markers.size(); ++i) {
-        TLine *backgroundLine = new TLine(background_markers[i], yMin,
-                                          background_markers[i], yMax);
+        TLine *backgroundLine = new FullHeightMarkerLine(background_markers[i], yMin, yMax);
         backgroundLine->SetLineColor(bgCol);
         backgroundLine->SetLineWidth(2);
         backgroundLine->Draw("same");
@@ -607,8 +665,7 @@ void QMainCanvas::showIntegralMarkers()
 
     Color_t intCol = toMarkerColor(Design::getIntegralMarkerColor());
     for (std::size_t i = 0; i < integral_markers.size(); ++i) {
-        TLine *integralLine = new TLine(integral_markers[i], yMin,
-                                        integral_markers[i], yMax);
+        TLine *integralLine = new FullHeightMarkerLine(integral_markers[i], yMin, yMax);
         integralLine->SetLineColor(intCol);
         integralLine->SetLineWidth(2);
         integralLine->Draw("same");
@@ -668,15 +725,14 @@ void QMainCanvas::addRangeMarker(Int_t x, Int_t y)
         // When placing the second marker of a pair, ensure the first is drawn
         if (range_markers.size() % 2 == 0 && !range_markers.empty()) {
             const std::size_t i = range_markers.size();
-            TLine *rangeLineSecond = new TLine(range_markers[i - 2], yMin,
-                                               range_markers[i - 2], yMax);
+            TLine *rangeLineSecond = new FullHeightMarkerLine(range_markers[i - 2], yMin, yMax);
             rangeLineSecond->SetLineColor(rangeCol);
             rangeLineSecond->SetLineWidth(2);
             rangeLineSecond->Draw("same");
             listOfObjectsDrawnOnScreen.Add(rangeLineSecond);
         }
 
-        TLine *rangeLine = new TLine(ch, yMin, ch, yMax);
+        TLine *rangeLine = new FullHeightMarkerLine(ch, yMin, yMax);
         rangeLine->SetLineColor(rangeCol);
         rangeLine->SetLineWidth(2);
         rangeLine->Draw("same");
@@ -733,8 +789,7 @@ void QMainCanvas::showRangeMarkers()
 
     Color_t rangeCol = toMarkerColor(Design::getRangeMarkerColor());
     for (std::size_t i = 0; i < range_markers.size(); ++i) {
-        TLine *rangeLine = new TLine(range_markers[i], yMin,
-                                     range_markers[i], yMax);
+        TLine *rangeLine = new FullHeightMarkerLine(range_markers[i], yMin, yMax);
         rangeLine->SetLineColor(rangeCol);
         rangeLine->SetLineWidth(2);
         rangeLine->Draw("same");
@@ -760,19 +815,29 @@ void QMainCanvas::showRangeMarkers()
 //==============================================================================
 void QMainCanvas::addGaussMarker(Int_t x, Int_t y)
 {
-    int ch = getChannelFromClick(x, y);
-    gauss_markers.push_back(ch);
+    Double_t ch = static_cast<Double_t>(getChannelFromClick(x, y)) + 0.5;
 
     TH1F *hist = HijF[SelectedElement_i][SelectedElement_j];
     if (!hist) return;
 
     Double_t yMin = 0.0, yMax = 100.0;
-    activateSelectedPadAndGetMarkerYBounds(
+    TVirtualPad *pad = activateSelectedPadAndGetMarkerYBounds(
         canvas ? canvas->getCanvas() : nullptr,
         SelectedElement_i, SelectedElement_j, maxElement_i, maxElement_j,
         hist, yMin, yMax);
 
-    TLine *gaussLine = new TLine(ch, yMin, ch, yMax);
+    // Use exact sub-channel cursor coordinate for Gaussian centroid seeds
+    if (pad) {
+        const Double_t exactX = pad->PadtoX(pad->AbsPixeltoX(x));
+        const Double_t axisMin = hist->GetXaxis()->GetXmin();
+        const Double_t axisMax = hist->GetXaxis()->GetXmax();
+        if (exactX >= axisMin && exactX <= axisMax) {
+            ch = exactX;
+        }
+    }
+    gauss_markers.push_back(ch);
+
+    TLine *gaussLine = new FullHeightMarkerLine(ch, yMin, yMax);
     gaussLine->SetLineColor(toMarkerColor(Design::getGaussMarkerColor()));
     gaussLine->SetLineWidth(2);
     gaussLine->Draw("same");
@@ -785,7 +850,7 @@ void QMainCanvas::addGaussMarker(Int_t x, Int_t y)
         "Markers",
         QString("Placed Gaussian peak (G) marker #%1 at channel %2.")
             .arg(gauss_markers.size())
-            .arg(ch));
+            .arg(ch, 0, 'f', 2));
 }
 
 //==============================================================================
@@ -818,8 +883,7 @@ void QMainCanvas::showGaussMarkers()
 
     Color_t gaussCol = toMarkerColor(Design::getGaussMarkerColor());
     for (std::size_t i = 0; i < gauss_markers.size(); ++i) {
-        TLine *gaussLine = new TLine(gauss_markers[i], yMin,
-                                     gauss_markers[i], yMax);
+        TLine *gaussLine = new FullHeightMarkerLine(gauss_markers[i], yMin, yMax);
         gaussLine->SetLineColor(gaussCol);
         gaussLine->SetLineWidth(2);
         gaussLine->Draw("same");
@@ -857,15 +921,14 @@ void QMainCanvas::addGateMarker(Int_t x, Int_t y)
     // When placing the second marker of a pair, ensure previous boundary is redrawn
     if (gate_markers.size() % 2 == 0 && !gate_markers.empty()) {
         const std::size_t i = gate_markers.size();
-        TLine *gateLineSecond = new TLine(gate_markers[i - 2], yMin,
-                                          gate_markers[i - 2], yMax);
+        TLine *gateLineSecond = new FullHeightMarkerLine(gate_markers[i - 2], yMin, yMax);
         gateLineSecond->SetLineColor(gateCol);
         gateLineSecond->SetLineWidth(2);
         gateLineSecond->Draw("same");
         listOfObjectsDrawnOnScreen.Add(gateLineSecond);
     }
 
-    TLine *gateLine = new TLine(ch, yMin, ch, yMax);
+    TLine *gateLine = new FullHeightMarkerLine(ch, yMin, yMax);
     gateLine->SetLineColor(gateCol);
     gateLine->SetLineWidth(2);
     gateLine->Draw("same");
@@ -918,8 +981,7 @@ void QMainCanvas::showGateMarkers()
 
     Color_t gateCol = toMarkerColor(Design::getGateMarkerColor());
     for (std::size_t i = 0; i < gate_markers.size(); ++i) {
-        TLine *gateLine = new TLine(gate_markers[i], yMin,
-                                    gate_markers[i], yMax);
+        TLine *gateLine = new FullHeightMarkerLine(gate_markers[i], yMin, yMax);
         gateLine->SetLineColor(gateCol);
         gateLine->SetLineWidth(2);
         gateLine->Draw("same");
@@ -1172,7 +1234,14 @@ void QMainCanvas::deleteNearestGaussMarker(Int_t x, Int_t y)
         return;
     }
 
-    int ch = getChannelFromClick(x, y);
+    Double_t ch = static_cast<Double_t>(getChannelFromClick(x, y)) + 0.5;
+    if (canvas && canvas->getCanvas()) {
+        TVirtualPad *pad = canvas->getCanvas()->cd(
+            (SelectedElement_i - 1) * maxElement_j + SelectedElement_j);
+        if (pad) {
+            ch = pad->PadtoX(pad->AbsPixeltoX(x));
+        }
+    }
     auto closestIt = gauss_markers.begin();
     double minDiff = std::abs(*closestIt - ch);
 
@@ -1188,7 +1257,7 @@ void QMainCanvas::deleteNearestGaussMarker(Int_t x, Int_t y)
     gauss_markers.erase(closestIt);
 
     clearDrawnObjects();
-    showGaussMarkers();
+    showAllMarkers();
     if (canvas && canvas->getCanvas()) {
         canvas->getCanvas()->Modified();
         canvas->getCanvas()->Update();

@@ -99,20 +99,37 @@ void QZoomHUD::paintEvent(QPaintEvent *)
     const int w = width();
     const int h = height();
 
-    // 1. Semi-transparent dark rounded container
+    const QColor dlgBg = Design::getDialogBackgroundColor();
+    const QColor dlgFg = Design::getDialogTextColor();
+    const QColor accentCol = Design::getDialogAccentColor();
+    const QColor graphBg = Design::getGraphBackgroundColor();
+    const QColor specCol = Design::getSpectrumColor(0);
+    const QColor bkgLineCol = Design::getBackgroundCurveColor();
+    const QColor fitLineCol = Design::getFitCurveColor();
+    const bool isDlgDark = dlgBg.lightness() < 128;
+    const bool isGraphDark = graphBg.lightness() < 128;
+
+    // 1. Theme-aware rounded container
     QRectF bgRect(1.0, 1.0, w - 2.0, h - 2.0);
-    painter.setPen(QPen(QColor(51, 153, 255, 200), 1.5));
-    painter.setBrush(QColor(18, 20, 26, 245));
+    QColor containerBg = dlgBg;
+    containerBg.setAlpha(248);
+    QColor borderCol = accentCol;
+    borderCol.setAlpha(210);
+    painter.setPen(QPen(borderCol, 1.5));
+    painter.setBrush(containerBg);
     painter.drawRoundedRect(bgRect, 8.0, 8.0);
 
-    // 2. Top Header / Target readout
-    QFont headerFont = Design::getGraphFont();
-    headerFont.setPointSize(10);
+    // 2. Top Header / Target readout (uses Dialog font from Appearance settings)
+    QFont dlgFont = Design::getDialogFont();
+    const int basePt = (dlgFont.pointSize() > 0) ? dlgFont.pointSize() : 10;
+
+    QFont headerFont = dlgFont;
+    headerFont.setPointSize(basePt);
     headerFont.setBold(true);
     QFontMetrics fmHeader(headerFont);
 
-    QFont badgeFont = Design::getGraphFont();
-    badgeFont.setPointSize(8);
+    QFont badgeFont = dlgFont;
+    badgeFont.setPointSize(std::max(8, basePt - 2));
     badgeFont.setBold(true);
     QFontMetrics fmBadge(badgeFont);
 
@@ -135,24 +152,30 @@ void QZoomHUD::paintEvent(QPaintEvent *)
         const int badgeH = 20;
         QRectF badgeRect(w - badgeW - 12, 7, badgeW, badgeH);
 
-        painter.setPen(QPen(QColor(255, 170, 0, 220), 1.2));
-        painter.setBrush(QColor(255, 150, 0, 45));
+        QColor badgeBorder = accentCol;
+        badgeBorder.setAlpha(200);
+        QColor badgeFill = accentCol;
+        badgeFill.setAlpha(isDlgDark ? 45 : 28);
+        painter.setPen(QPen(badgeBorder, 1.2));
+        painter.setBrush(badgeFill);
         painter.drawRoundedRect(badgeRect, 4.0, 4.0);
-        painter.setPen(QColor(255, 195, 50));
+        painter.setPen(dlgFg);
+        painter.setFont(badgeFont);
         painter.drawText(badgeRect, Qt::AlignCenter, cleanFitInfo);
     }
 
     // Title on the left, strictly constrained so it never overlaps the badge
     const qreal maxTitleW = (badgeW > 0) ? (w - badgeW - 28) : (w - 24);
     QRectF titleRect(12, 7, maxTitleW, 20);
-    painter.setPen(QColor(255, 255, 255, 230));
+    painter.setPen(dlgFg);
     painter.setFont(headerFont);
     painter.drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
                      fmHeader.elidedText(titleText, Qt::ElideRight, maxTitleW));
 
     // Subheader readout: Target Channel, Energy, and Counts
-    QFont readoutFont = Design::getGraphFont();
-    readoutFont.setPointSize(9);
+    QFont readoutFont = dlgFont;
+    readoutFont.setPointSize(std::max(8, basePt - 1));
+    readoutFont.setBold(false);
     painter.setFont(readoutFont);
     const int ch = std::max(0, m_targetBin - 1);
     QString readout;
@@ -166,7 +189,7 @@ void QZoomHUD::paintEvent(QPaintEvent *)
                       .arg(ch)
                       .arg(static_cast<long long>(std::round(m_targetCounts)));
     }
-    painter.setPen(QColor(0, 230, 255));
+    painter.setPen(accentCol);
     painter.drawText(QRectF(12, 29, w - 24, 18), Qt::AlignLeft | Qt::AlignVCenter, readout);
 
     // 3. Plot Area
@@ -177,9 +200,10 @@ void QZoomHUD::paintEvent(QPaintEvent *)
     const qreal plotW = plotRight - plotLeft;
     const qreal plotH = plotBottom - plotTop;
 
-    // Dark grid background
-    painter.setPen(QPen(QColor(255, 255, 255, 30), 1));
-    painter.setBrush(QColor(10, 12, 16, 200));
+    // Theme-aware plot background & subtle grid
+    const QColor gridPenCol = isGraphDark ? QColor(255, 255, 255, 38) : QColor(15, 23, 42, 42);
+    painter.setPen(QPen(gridPenCol, 1));
+    painter.setBrush(graphBg);
     QRectF plotBox(plotLeft, plotTop, plotW, plotH);
     painter.drawRect(plotBox);
 
@@ -207,16 +231,22 @@ void QZoomHUD::paintEvent(QPaintEvent *)
         }
         poly << QPointF(plotRight, plotBottom);
 
-        // Fill area under spectrum
+        // Fill area under spectrum using active primary spectrum color
+        QColor fillTop = specCol;
+        fillTop.setAlpha(isGraphDark ? 110 : 75);
+        QColor fillBottom = specCol;
+        fillBottom.setAlpha(isGraphDark ? 20 : 12);
         QLinearGradient grad(0, plotTop, 0, plotBottom);
-        grad.setColorAt(0.0, QColor(0, 200, 255, 120));
-        grad.setColorAt(1.0, QColor(0, 100, 200, 25));
+        grad.setColorAt(0.0, fillTop);
+        grad.setColorAt(1.0, fillBottom);
         painter.setPen(Qt::NoPen);
         painter.setBrush(grad);
         painter.drawPolygon(poly);
 
         // Outline spectrum trace
-        painter.setPen(QPen(QColor(0, 255, 255, 240), 1.5));
+        QColor traceCol = specCol;
+        traceCol.setAlpha(240);
+        painter.setPen(QPen(traceCol, 1.5));
         for (int i = 0; i < countBins; ++i) {
             qreal x1 = plotLeft + i * binW;
             qreal x2 = plotLeft + (i + 1) * binW;
@@ -234,7 +264,9 @@ void QZoomHUD::paintEvent(QPaintEvent *)
         if (m_hasFit && !m_bkgCurve.empty()) {
             const int nSamples = static_cast<int>(m_bkgCurve.size());
             QPolygonF bkgPoly;
-            painter.setPen(QPen(QColor(255, 210, 110, 180), 1.3, Qt::DashLine));
+            QColor bkgPenCol = bkgLineCol;
+            bkgPenCol.setAlpha(210);
+            painter.setPen(QPen(bkgPenCol, 1.4, Qt::DashLine));
             for (int k = 0; k < nSamples; ++k) {
                 if (m_bkgCurve[k] >= 0.0) {
                     qreal frac = static_cast<qreal>(k) / static_cast<qreal>(nSamples - 1);
@@ -258,7 +290,7 @@ void QZoomHUD::paintEvent(QPaintEvent *)
         if (m_hasFit && !m_fitCurve.empty()) {
             const int nSamples = static_cast<int>(m_fitCurve.size());
             QPolygonF fitPoly;
-            painter.setPen(QPen(QColor(255, 160, 20, 255), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setPen(QPen(fitLineCol, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             for (int k = 0; k < nSamples; ++k) {
                 if (m_fitCurve[k] >= 0.0) {
                     qreal frac = static_cast<qreal>(k) / static_cast<qreal>(nSamples - 1);
@@ -282,12 +314,13 @@ void QZoomHUD::paintEvent(QPaintEvent *)
         const int targetIndex = m_targetBin - m_startBin;
         if (targetIndex >= 0 && targetIndex < countBins) {
             qreal reticleX = plotLeft + (targetIndex + 0.5) * binW;
-            painter.setPen(QPen(QColor(255, 70, 70, 240), 1.5, Qt::DashLine));
+            const QColor reticleCol = isGraphDark ? QColor(255, 70, 70, 240) : QColor(220, 38, 38, 240);
+            painter.setPen(QPen(reticleCol, 1.5, Qt::DashLine));
             painter.drawLine(QPointF(reticleX, plotTop), QPointF(reticleX, plotBottom));
 
             // Small red triangle marker at the top of the reticle
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(255, 70, 70, 250));
+            painter.setBrush(reticleCol);
             QPolygonF triangle;
             triangle << QPointF(reticleX, plotTop + 7.0)
                      << QPointF(reticleX - 4.0, plotTop)
@@ -301,11 +334,15 @@ void QZoomHUD::paintEvent(QPaintEvent *)
     QFont axisFont = Design::getGraphFont();
     axisFont.setPointSize(8);
     painter.setFont(axisFont);
-    painter.setPen(QColor(180, 180, 180));
+    QColor mutedFg = dlgFg;
+    mutedFg.setAlpha(185);
+    painter.setPen(mutedFg);
     painter.drawText(QRectF(plotLeft, plotBottom + 2, 60, 18), Qt::AlignLeft | Qt::AlignVCenter, QString::number(std::max(0, m_startBin - 1)));
     painter.drawText(QRectF(plotRight - 60, plotBottom + 2, 60, 18), Qt::AlignRight | Qt::AlignVCenter, QString::number(std::max(0, m_endBin - 1)));
 
-    // Center channel label in bright amber
-    painter.setPen(QColor(255, 200, 80));
-    painter.drawText(QRectF(plotLeft, plotBottom + 2, plotW, 18), Qt::AlignCenter, QString("[%1]").arg(std::max(0, m_targetBin - 1)));
+    // Center channel label in theme accent
+    axisFont.setBold(true);
+    painter.setFont(axisFont);
+    painter.setPen(accentCol);
+    painter.drawText(QRectF(plotLeft, plotBottom + 2, plotW, 18), Qt::AlignCenter, QString::number(std::max(0, m_targetBin - 1)));
 }

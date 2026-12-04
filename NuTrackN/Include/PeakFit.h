@@ -68,7 +68,7 @@ bool checkGauss(std::vector<Double_t> &gauss_markers, const std::vector<Double_t
  */
 #include "Integral.h"
 
-void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet = false, BackgroundFitMethod method = BackgroundFitMethod::OLS);
+void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet = false, BackgroundFitMethod method = BackgroundFitMethod::OLS, bool drawLine = true);
 
 /**
  * @brief Identifies the peak apex and determines optimal fit boundaries using 3-point smoothing.

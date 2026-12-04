@@ -37,10 +37,81 @@
 #include <TMatrixD.h>
 #include <TMatrixDSym.h>
 #include <TLine.h>
+#include <TGraph.h>
 #include <TLatex.h>
 #include <TSpectrum.h>
 #include <TList.h>
 #include <Math/MinimizerOptions.h>
+
+// Dynamic hatched polygon spanning from a fitted curve y(x) up to the active pad's
+// top frame (yMax), leaving the area underneath the fit curve completely unhatched.
+// Clamps both X and Y to gPad's visible frame on every Paint() to prevent X11 overflow.
+class AboveCurveHatchPolygon : public TGraph {
+public:
+    AboveCurveHatchPolygon(const std::vector<Double_t> &xs, const std::vector<Double_t> &ys)
+        : TGraph(), fOrigX(xs), fOrigY(ys) {}
+
+    void Paint(Option_t *option = "") override {
+        if (!gPad || fOrigX.size() < 2) return;
+        const bool isLogX = (gPad->GetLogx() != 0);
+        const bool isLogY = (gPad->GetLogy() != 0);
+        const Double_t xMin = isLogX ? std::pow(10.0, gPad->GetUxmin()) : gPad->GetUxmin();
+        const Double_t xMax = isLogX ? std::pow(10.0, gPad->GetUxmax()) : gPad->GetUxmax();
+        const Double_t yMin = isLogY ? std::pow(10.0, gPad->GetUymin()) : gPad->GetUymin();
+        const Double_t yMax = isLogY ? std::pow(10.0, gPad->GetUymax()) : gPad->GetUymax();
+
+        const Double_t segStart = std::max(fOrigX.front(), xMin);
+        const Double_t segEnd   = std::min(fOrigX.back(),  xMax);
+        if (segEnd <= segStart) return;
+
+        auto evalClampedY = [&](Double_t x) -> Double_t {
+            auto it = std::lower_bound(fOrigX.begin(), fOrigX.end(), x);
+            Double_t y = fOrigY.back();
+            if (it == fOrigX.begin()) {
+                y = fOrigY.front();
+            } else if (it != fOrigX.end()) {
+                const std::size_t idx = static_cast<std::size_t>(it - fOrigX.begin());
+                const Double_t x0 = fOrigX[idx - 1];
+                const Double_t x1 = fOrigX[idx];
+                const Double_t t = (x1 > x0) ? ((x - x0) / (x1 - x0)) : 0.0;
+                y = fOrigY[idx - 1] + t * (fOrigY[idx] - fOrigY[idx - 1]);
+            }
+            return std::clamp(y, yMin, yMax);
+        };
+
+        std::vector<Double_t> px;
+        std::vector<Double_t> py;
+        px.reserve(fOrigX.size() + 5);
+        py.reserve(fOrigX.size() + 5);
+
+        px.push_back(segStart);
+        py.push_back(evalClampedY(segStart));
+        for (std::size_t i = 0; i < fOrigX.size(); ++i) {
+            if (fOrigX[i] > segStart && fOrigX[i] < segEnd) {
+                px.push_back(fOrigX[i]);
+                py.push_back(std::clamp(fOrigY[i], yMin, yMax));
+            }
+        }
+        px.push_back(segEnd);
+        py.push_back(evalClampedY(segEnd));
+        px.push_back(segEnd);
+        py.push_back(yMax);
+        px.push_back(segStart);
+        py.push_back(yMax);
+        px.push_back(segStart);
+        py.push_back(py.front());
+
+        Set(static_cast<Int_t>(px.size()));
+        for (Int_t i = 0; i < static_cast<Int_t>(px.size()); ++i) {
+            SetPoint(i, px[i], py[i]);
+        }
+        TGraph::Paint(option);
+    }
+
+private:
+    std::vector<Double_t> fOrigX;
+    std::vector<Double_t> fOrigY;
+};
 
 
 //==============================================================================
@@ -167,6 +238,14 @@ bool checkRanges(std::vector<Double_t> &range_markers)
     }
 
     std::sort(range_markers.begin(), range_markers.end());
+    if (range_markers[1] - range_markers[0] < 2.0) {
+        const QString msg = QString("Fit range [%1, %2] is too narrow (must span at least 2 channels).\n")
+                                .arg(range_markers[0], 0, 'f', 0)
+                                .arg(range_markers[1], 0, 'f', 0);
+        std::cout << msg.toStdString();
+        CommandPrompt::getInstance()->appendPlainText(msg);
+        return false;
+    }
     return true;
 }
 
@@ -218,7 +297,7 @@ bool checkGauss(std::vector<Double_t> &gauss_markers, const std::vector<Double_t
 // extracts covariance, computes background integral and error over the fit range,
 // and draws the fitted baseline on the canvas.
 //==============================================================================
-void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMethod method)
+void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMethod method, bool drawLine)
 {
     TH1F *activeHist = mainCanvas ? mainCanvas->HijF[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j] : nullptr;
     if (!activeHist) return;
@@ -304,11 +383,7 @@ void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMetho
         mainCanvas->backgroundIntegralError = 0.0;
     }
 
-    // Draw background line on canvas
-    if (mainCanvas->canvas && mainCanvas->canvas->getCanvas()) {
-        mainCanvas->canvas->getCanvas()->cd(
-            (mainCanvas->SelectedElement_i - 1) * mainCanvas->maxElement_j + mainCanvas->SelectedElement_j);
-    }
+    // Draw background line on canvas (skip when caller such as runMultiPeakFit draws its own)
     const auto [minBgIt, maxBgIt] = std::minmax_element(
         mainCanvas->background_markers.begin(), mainCanvas->background_markers.end());
     const Double_t xStart = *minBgIt;
@@ -316,14 +391,44 @@ void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMetho
     const Double_t yStart = mainCanvas->backgroundA1 * xStart + mainCanvas->backgroundA0;
     const Double_t yEnd   = mainCanvas->backgroundA1 * xEnd   + mainCanvas->backgroundA0;
 
-    TLine *backgroundLine = new TLine(xStart, yStart, xEnd, yEnd);
-    backgroundLine->SetLineColor(TColor::GetColor(Design::getBackgroundMarkerColor().name().toUtf8().constData()));
-    backgroundLine->SetLineWidth(2);
-    backgroundLine->Draw("same");
-    mainCanvas->listOfObjectsDrawnOnScreen.Add(backgroundLine);
+    if (drawLine) {
+        TVirtualPad *activePad = nullptr;
+        if (mainCanvas->canvas && mainCanvas->canvas->getCanvas()) {
+            activePad = mainCanvas->canvas->getCanvas()->cd(
+                (mainCanvas->SelectedElement_i - 1) * mainCanvas->maxElement_j + mainCanvas->SelectedElement_j);
+        }
+        auto removePrevBkg = [&](TObject *obj) {
+            if (!obj) return;
+            if (activePad && activePad->GetListOfPrimitives()) {
+                activePad->GetListOfPrimitives()->Remove(obj);
+            }
+            if (mainCanvas->canvas && mainCanvas->canvas->getCanvas() &&
+                mainCanvas->canvas->getCanvas()->GetListOfPrimitives()) {
+                mainCanvas->canvas->getCanvas()->GetListOfPrimitives()->Remove(obj);
+            }
+            if (mainCanvas->listOfObjectsDrawnOnScreen.FindObject(obj)) {
+                mainCanvas->listOfObjectsDrawnOnScreen.Remove(obj);
+                delete obj;
+            }
+        };
+        if (mainCanvas->multiPeakBkgLine) {
+            removePrevBkg(mainCanvas->multiPeakBkgLine);
+            mainCanvas->multiPeakBkgLine = nullptr;
+        }
+        if (mainCanvas->multiPeakBkgFunc) {
+            removePrevBkg(mainCanvas->multiPeakBkgFunc);
+            mainCanvas->multiPeakBkgFunc = nullptr;
+        }
 
-    mainCanvas->canvas->getCanvas()->Modified();
-    mainCanvas->canvas->getCanvas()->Update();
+        mainCanvas->multiPeakBkgLine = new TLine(xStart, yStart, xEnd, yEnd);
+        mainCanvas->multiPeakBkgLine->SetLineColor(TColor::GetColor(Design::getBackgroundCurveColor().name().toUtf8().constData()));
+        mainCanvas->multiPeakBkgLine->SetLineWidth(2);
+        mainCanvas->multiPeakBkgLine->Draw("same");
+        mainCanvas->listOfObjectsDrawnOnScreen.Add(mainCanvas->multiPeakBkgLine);
+
+        mainCanvas->canvas->getCanvas()->Modified();
+        mainCanvas->canvas->getCanvas()->Update();
+    }
 
     const QString bkgMsg = QString("Linear background fit (CB): y = %1*x + %2 over [%3, %4].")
         .arg(mainCanvas->backgroundA1, 0, 'g', 5)
@@ -441,6 +546,19 @@ void findPeakBoundariesWithSmoothing(TH1F *hist, int clickedBin, int &outApex, D
     outXMax = hist->GetXaxis()->GetBinUpEdge(rightBoundary);
 }
 
+static inline Double_t analyticGaussianAreaError(
+    Double_t amp, Double_t sigma,
+    Double_t varAmp, Double_t varSigma, Double_t covAmpSigma)
+{
+    const Double_t sqrt2Pi = std::sqrt(2.0 * TMath::Pi());
+    const Double_t dNdA = sqrt2Pi * std::abs(sigma);
+    const Double_t dNdS = sqrt2Pi * std::abs(amp);
+    const Double_t varN = dNdA * dNdA * varAmp
+                        + dNdS * dNdS * varSigma
+                        + 2.0 * dNdA * dNdS * covAmpSigma;
+    return (varN > 0.0) ? std::sqrt(varN) : 0.0;
+}
+
 //==============================================================================
 // runAutoFit
 //==============================================================================
@@ -457,9 +575,15 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 {
     if (!mainCanvas) return;
 
-    int binX = mainCanvas->getBinFromClick(x, y);
     TH1F *hist = mainCanvas->HijF[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j];
     if (!hist) return;
+
+    // When refitting from AutoFit Parameters, reuse the original bin so zooming or panning
+    // after the initial click does not shift the fit target to a different channel.
+    int binX = (mainCanvas->m_isRefitting && mainCanvas->m_lastAutoFitBin > 0)
+                   ? mainCanvas->m_lastAutoFitBin
+                   : mainCanvas->getBinFromClick(x, y);
+    mainCanvas->m_lastAutoFitBin = binX;
 
     // Use 3-point smoothing probe to find local apex and valley boundaries
     int apexBin = binX;
@@ -496,6 +620,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     const Double_t xLeft = hist->GetBinCenter(iFitMin);
     const Double_t xRight = hist->GetBinCenter(iFitMax);
     Double_t apexCounts = hist->GetBinContent(apexBin);
+    // Compute true local bin maximum independent of Y-axis SetMaximum() and X-axis zoom
+    Double_t windowMax = apexCounts;
+    for (int b = std::max(1, iFitMin); b <= std::min(hist->GetNbinsX(), iFitMax); ++b) {
+        windowMax = std::max(windowMax, static_cast<Double_t>(hist->GetBinContent(b)));
+    }
     Double_t gaussianCenter = hist->GetBinCenter(apexBin);
     Double_t estBase = (bkgLeft + bkgRight) / 2.0;
     Double_t rawAmp = std::max(1.0, apexCounts - estBase);
@@ -522,10 +651,20 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     bkgLeft = !lVals.empty() ? lVals[lVals.size() / 2] : hist->GetBinContent(lValley);
     bkgRight = !rVals.empty() ? rVals[rVals.size() / 2] : hist->GetBinContent(rValley);
 
+    if (!mainCanvas->m_isRefitting) {
+        mainCanvas->m_bkgFixed = false;
+        mainCanvas->m_autoFitStepOverride = false;
+        mainCanvas->m_peakFixedStates.assign(1, PeakParamState{});
+    }
+
     Double_t rawStep = std::max(0.0, bkgLeft - bkgRight);
     Double_t maxPhysStep = std::max(0.0, 0.05 * rawAmp);
     Double_t estStep = std::min(rawStep, maxPhysStep);
-    const bool useStep = (!mainCanvas->m_bkgFixed && estStep >= 1.5 && rawAmp >= 25.0);
+    const bool autoUseStep = (!mainCanvas->m_bkgFixed && estStep >= 1.5 && rawAmp >= 25.0);
+    const bool useStep = mainCanvas->m_autoFitStepOverride
+                             ? (!mainCanvas->m_bkgFixed && mainCanvas->m_autoFitUseStep)
+                             : autoUseStep;
+    mainCanvas->m_autoFitUseStep = useStep;
     Double_t bkgSlope = useStep ? 0.0 : ((xRight != xLeft) ? ((bkgRight - bkgLeft) / (xRight - xLeft)) : 0.0);
     Double_t bkg0 = useStep ? bkgRight : (bkgLeft - bkgSlope * xLeft);
 
@@ -536,20 +675,60 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     Double_t gaussianCenterError = 0.0, gaussianIntegral = 0.0;
     Double_t gaussianIntegralError = 0.0, gaussianFWHMError = 0.0;
 
+    // When refitting from AutoFit Parameters, remove the previous fit and background curves
+    // so toggling Compton step or editing parameters doesn't overdraw stale curves/labels.
+    if (mainCanvas->m_isRefitting) {
+        const Int_t selI = mainCanvas->SelectedElement_i;
+        const Int_t selJ = mainCanvas->SelectedElement_j;
+        TVirtualPad *activePad = (mainCanvas->canvas && mainCanvas->canvas->getCanvas())
+            ? mainCanvas->canvas->getCanvas()->GetPad((selI - 1) * mainCanvas->maxElement_j + selJ)
+            : nullptr;
+        if (!activePad && mainCanvas->canvas) activePad = mainCanvas->canvas->getCanvas();
+
+        auto removeAndDelete = [&](TObject *obj) {
+            if (!obj) return;
+            if (activePad && activePad->GetListOfPrimitives()) {
+                activePad->GetListOfPrimitives()->Remove(obj);
+            }
+            if (mainCanvas->canvas && mainCanvas->canvas->getCanvas() &&
+                mainCanvas->canvas->getCanvas()->GetListOfPrimitives()) {
+                mainCanvas->canvas->getCanvas()->GetListOfPrimitives()->Remove(obj);
+            }
+            auto &vec = mainCanvas->autoFitMarkers[selI][selJ];
+            vec.erase(std::remove(vec.begin(), vec.end(), obj), vec.end());
+            delete obj;
+        };
+
+        if (mainCanvas->gaussianWithBackgroundFunction) {
+            removeAndDelete(mainCanvas->gaussianWithBackgroundFunction);
+            mainCanvas->gaussianWithBackgroundFunction = nullptr;
+        }
+        if (mainCanvas->backgroundFunction) {
+            removeAndDelete(mainCanvas->backgroundFunction);
+            mainCanvas->backgroundFunction = nullptr;
+        }
+        if (!mainCanvas->gaussCenters[selI][selJ].empty()) {
+            mainCanvas->gaussCenters[selI][selJ].pop_back();
+        }
+        if (!mainCanvas->gaussCentersHeight[selI][selJ].empty()) {
+            mainCanvas->gaussCentersHeight[selI][selJ].pop_back();
+        }
+    }
+
     // Advanced Gaussian + Linear Background + Compton Step model:
     // [0] = Amplitude, [1] = Centroid, [2] = Sigma, [3] = Background Slope, [4] = Background Intercept, [5] = Compton Step Height
-    mainCanvas->gaussianWithBackground = new TFormula(
-        "gaussianWithBackground",
-        "[0]*exp(-0.5*((x-[1])/[2])^2) + [3]*x + [4] + [5]*0.5*TMath::Erfc((x-[1])/(sqrt(2.0)*[2]))");
+    // Pass formula strings directly into TF1 to avoid leaking TFormula objects on repeated fits.
     mainCanvas->gaussianWithBackgroundFunction = new TF1(
-        "gaussianWithBackgroundFunction", "gaussianWithBackground", fitMin, fitMax);
+        "gaussianWithBackgroundFunction",
+        "[0]*exp(-0.5*((x-[1])/[2])^2) + [3]*x + [4] + [5]*0.5*TMath::Erfc((x-[1])/(sqrt(2.0)*[2]))",
+        fitMin, fitMax);
+    mainCanvas->gaussianWithBackgroundFunction->SetNpx(500);
 
-    mainCanvas->background = new TFormula(
-        "background",
-        "[0]*x + [1] + [2]*0.5*TMath::Erfc((x-[3])/(sqrt(2.0)*[4]))");
-    mainCanvas->backgroundFunction = new TF1("backgroundFunction", "background", fitMin, fitMax);
-
-    mainCanvas->gaussianCenterMarkerText = new TLatex();
+    mainCanvas->backgroundFunction = new TF1(
+        "backgroundFunction",
+        "[0]*x + [1] + [2]*0.5*TMath::Erfc((x-[3])/(sqrt(2.0)*[4]))",
+        fitMin, fitMax);
+    mainCanvas->backgroundFunction->SetNpx(500);
 
     mainCanvas->m_lastFitType = 1;
     mainCanvas->m_lastAutoFitX = x;
@@ -557,11 +736,6 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 
     TracknHistogram *trackHist = dynamic_cast<TracknHistogram*>(hist);
     const bool isCalib = (trackHist && trackHist->IsCalibrated());
-
-    if (!mainCanvas->m_isRefitting) {
-        mainCanvas->m_bkgFixed = false;
-        mainCanvas->m_peakFixedStates.assign(1, PeakParamState{});
-    }
 
     const bool fixCent0 = (!mainCanvas->m_peakFixedStates.empty() && mainCanvas->m_peakFixedStates[0].fixCentroid);
     const bool fixAmp0  = (!mainCanvas->m_peakFixedStates.empty() && mainCanvas->m_peakFixedStates[0].fixAmp);
@@ -572,7 +746,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         mainCanvas->gaussianWithBackgroundFunction->FixParameter(0, mainCanvas->m_peakFixedStates[0].ampVal);
     } else {
         const double ampLow = 0.0;
-        const double ampHigh = std::max(10.0, hist->GetMaximum() * 2.0);
+        const double ampHigh = std::max(10.0, windowMax * 2.0);
         mainCanvas->gaussianWithBackgroundFunction->SetParameter(0, std::clamp(gaussianHeight, ampLow, ampHigh));
         mainCanvas->gaussianWithBackgroundFunction->SetParLimits(0, ampLow, ampHigh);
     }
@@ -621,7 +795,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     } else if (useStep) {
         mainCanvas->gaussianWithBackgroundFunction->FixParameter(3, 0.0);
         const double bkgLow = 0.0;
-        const double bkgHigh = std::max(10.0, std::max(hist->GetMaximum() * 2.0, bkg0 * 2.0));
+        const double bkgHigh = std::max(10.0, std::max(windowMax * 2.0, bkg0 * 2.0));
         mainCanvas->gaussianWithBackgroundFunction->SetParameter(4, std::clamp(bkg0, bkgLow, bkgHigh));
         mainCanvas->gaussianWithBackgroundFunction->SetParLimits(4, bkgLow, bkgHigh);
         const double stepLow = 0.0;
@@ -629,19 +803,20 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         mainCanvas->gaussianWithBackgroundFunction->SetParameter(5, std::clamp(estStep, stepLow, stepHigh));
         mainCanvas->gaussianWithBackgroundFunction->SetParLimits(5, stepLow, stepHigh);
     } else {
-        const double maxSlopeMag = std::max({ 2.0, hist->GetMaximum() * 0.02, std::abs(bkgSlope) * 1.5 });
+        const double maxSlopeMag = std::max({ 2.0, windowMax * 0.02, std::abs(bkgSlope) * 1.5 });
         mainCanvas->gaussianWithBackgroundFunction->SetParameter(3, std::clamp(bkgSlope, -maxSlopeMag, maxSlopeMag));
         mainCanvas->gaussianWithBackgroundFunction->SetParLimits(3, -maxSlopeMag, maxSlopeMag);
         const double bkgLow = 0.0;
-        const double bkgHigh = std::max(10.0, std::max(hist->GetMaximum() * 2.0, bkg0 * 2.0));
+        const double bkgHigh = std::max(10.0, std::max(windowMax * 2.0, bkg0 * 2.0));
         mainCanvas->gaussianWithBackgroundFunction->SetParameter(4, std::clamp(bkg0, bkgLow, bkgHigh));
         mainCanvas->gaussianWithBackgroundFunction->FixParameter(5, 0.0);
     }
 
-    // Fit with Poisson Likelihood + Bin Integration ("Q R S I L"), fallback to standard Chi2 ("Q M R S")
-    TFitResultPtr fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L", "same");
+    // Fit with Poisson Likelihood + Bin Integration ("Q R S I L N"), fallback to standard Chi2 ("Q M R S N")
+    // Option "N" prevents ROOT from attaching/drawing duplicate cloned TF1 copies onto hist->GetListOfFunctions().
+    TFitResultPtr fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L N", "");
     if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
-        fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S", "same");
+        fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S N", "");
     }
 
     bkgSlope = mainCanvas->gaussianWithBackgroundFunction->GetParameter(3);
@@ -669,8 +844,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     gaussianIntegral = mainCanvas->gaussianWithBackgroundFunction->Integral(fitMin, fitMax)
                      - mainCanvas->backgroundFunction->Integral(fitMin, fitMax);
     if (fitResult.Get()) {
-        gaussianIntegralError = mainCanvas->gaussianWithBackgroundFunction->IntegralError(
-            fitMin, fitMax, fitResult->GetParams(), fitResult->GetCovarianceMatrix().GetMatrixArray());
+        const TMatrixDSym &cov = fitResult->GetCovarianceMatrix();
+        gaussianIntegralError = analyticGaussianAreaError(
+            mainCanvas->gaussianWithBackgroundFunction->GetParameter(0),
+            gaussianSigma,
+            cov(0, 0), cov(2, 2), cov(0, 2));
     }
 
     // Adaptive refit if fitted peak is broader than the detected boundaries
@@ -687,7 +865,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         } else if (useStep) {
             mainCanvas->gaussianWithBackgroundFunction->FixParameter(3, 0.0);
             const double bkgLow = 0.0;
-            const double bkgHigh = std::max(10.0, std::max(hist->GetMaximum() * 2.0, bkg0 * 2.0));
+            const double bkgHigh = std::max(10.0, std::max(windowMax * 2.0, bkg0 * 2.0));
             mainCanvas->gaussianWithBackgroundFunction->SetParameter(4, std::clamp(bkg0, bkgLow, bkgHigh));
             mainCanvas->gaussianWithBackgroundFunction->SetParLimits(4, bkgLow, bkgHigh);
             const double stepLow = 0.0;
@@ -695,11 +873,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
             mainCanvas->gaussianWithBackgroundFunction->SetParameter(5, std::clamp(bkgStep, stepLow, stepHigh));
             mainCanvas->gaussianWithBackgroundFunction->SetParLimits(5, stepLow, stepHigh);
         } else {
-            const double maxSlopeMag = std::max({ 2.0, hist->GetMaximum() * 0.02, std::abs(bkgSlope) * 1.5 });
+            const double maxSlopeMag = std::max({ 2.0, windowMax * 0.02, std::abs(bkgSlope) * 1.5 });
             mainCanvas->gaussianWithBackgroundFunction->SetParameter(3, std::clamp(bkgSlope, -maxSlopeMag, maxSlopeMag));
             mainCanvas->gaussianWithBackgroundFunction->SetParLimits(3, -maxSlopeMag, maxSlopeMag);
             const double bkgLow = 0.0;
-            const double bkgHigh = std::max(10.0, std::max(hist->GetMaximum() * 2.0, bkg0 * 2.0));
+            const double bkgHigh = std::max(10.0, std::max(windowMax * 2.0, bkg0 * 2.0));
             mainCanvas->gaussianWithBackgroundFunction->SetParameter(4, std::clamp(bkg0, bkgLow, bkgHigh));
             mainCanvas->gaussianWithBackgroundFunction->FixParameter(5, 0.0);
         }
@@ -730,9 +908,9 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
             mainCanvas->gaussianWithBackgroundFunction->FixParameter(2, fixedSigmaCh);
         }
 
-        fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L", "");
+        fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L N", "");
         if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
-            fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S", "");
+            fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S N", "");
         }
 
         gaussianSigma = std::abs(mainCanvas->gaussianWithBackgroundFunction->GetParameter(2));
@@ -758,8 +936,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         gaussianIntegral = mainCanvas->gaussianWithBackgroundFunction->Integral(fitMin, fitMax)
                          - mainCanvas->backgroundFunction->Integral(fitMin, fitMax);
         if (fitResult.Get()) {
-            gaussianIntegralError = mainCanvas->gaussianWithBackgroundFunction->IntegralError(
-                fitMin, fitMax, fitResult->GetParams(), fitResult->GetCovarianceMatrix().GetMatrixArray());
+            const TMatrixDSym &cov = fitResult->GetCovarianceMatrix();
+            gaussianIntegralError = analyticGaussianAreaError(
+                mainCanvas->gaussianWithBackgroundFunction->GetParameter(0),
+                gaussianSigma,
+                cov(0, 0), cov(2, 2), cov(0, 2));
         }
     }
 
@@ -782,15 +963,19 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         dispFWHMError = (gaussianFWHM > 0.0) ? (gaussianFWHMError * dispFWHM / gaussianFWHM) : 0.0;
     }
 
+    const Double_t peakApexHeight = mainCanvas->gaussianWithBackgroundFunction->Eval(gaussianCenter);
     mainCanvas->gaussCenters[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j].push_back(gaussianCenter);
-    mainCanvas->gaussCentersHeight[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j].push_back(gaussianHeight);
+    mainCanvas->gaussCentersHeight[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j].push_back(peakApexHeight);
 
     // Draw fit curves
     mainCanvas->canvas->getCanvas()->cd(
         (mainCanvas->SelectedElement_i - 1) * mainCanvas->maxElement_j + mainCanvas->SelectedElement_j);
+    mainCanvas->gaussianWithBackgroundFunction->SetLineColor(
+        TColor::GetColor(Design::getFitCurveColor().name().toUtf8().constData()));
     mainCanvas->gaussianWithBackgroundFunction->Draw("same");
 
-    mainCanvas->backgroundFunction->SetLineColor(kBlue);
+    mainCanvas->backgroundFunction->SetLineColor(
+        TColor::GetColor(Design::getBackgroundCurveColor().name().toUtf8().constData()));
     mainCanvas->backgroundFunction->Draw("same");
 
     mainCanvas->autoFitMarkers[mainCanvas->SelectedElement_i][mainCanvas->SelectedElement_j].push_back(
@@ -810,8 +995,8 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     Double_t sumRelDiff = 0.0;
     Double_t pearsonChi2 = 0.0;
     Int_t nBinsFit = 0;
-    const Int_t bMin = std::max(1, static_cast<int>(std::round(fitMin)));
-    const Int_t bMax = std::min(hist->GetNbinsX(), static_cast<int>(std::round(fitMax)));
+    const Int_t bMin = std::max(1, hist->FindBin(fitMin + 1e-6));
+    const Int_t bMax = std::min(hist->GetNbinsX(), hist->FindBin(fitMax - 1e-6));
     for (Int_t b = bMin; b <= bMax; ++b) {
         Double_t x = hist->GetBinCenter(b);
         Double_t y = hist->GetBinContent(b);
@@ -829,8 +1014,15 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     Double_t meanRelResidualPct = (nBinsFit > 0) ? (sumRelDiff / nBinsFit * 100.0) : 0.0;
 
     // Report table output: if calibrated, show ONLY Energy; if uncalibrated, show ONLY Channels
-    QString numberStr           = QString::number(1).leftJustified(10, ' ');
-    QString gaussianIntegralStr = QString("%1(%2)").arg(gaussianIntegral, 0, 'f', 0).arg(qRound(gaussianIntegralError));
+    QString numberStr = QString::number(1).leftJustified(10, ' ');
+    QString gaussianIntegralStr;
+    if (std::isnan(gaussianIntegral) || std::isinf(gaussianIntegral)) {
+        gaussianIntegralStr = "0(0)";
+    } else {
+        const long long roundedAreaErr = (std::isnan(gaussianIntegralError) || std::isinf(gaussianIntegralError))
+            ? 0 : qRound(gaussianIntegralError);
+        gaussianIntegralStr = QString("%1(%2)").arg(gaussianIntegral, 0, 'f', 0).arg(roundedAreaErr);
+    }
 
     if (isCalib) {
         QString headerRow = QString("%1%2%3%4")
@@ -846,8 +1038,10 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(25) << "Area"
                   << std::setw(15) << "Width" << std::endl;
 
-        QString energyStr   = QString("%1(%2)").arg(dispEnergy, 0, 'f', 2).arg(qCeil(dispEnergyError * 100));
-        QString fwhmStr     = QString("%1(%2)").arg(dispFWHM, 0, 'f', 2).arg(qCeil(dispFWHMError * 100));
+        const long long eErr = (std::isnan(dispEnergyError) || std::isinf(dispEnergyError)) ? 0 : qCeil(dispEnergyError * 100);
+        const long long wErr = (std::isnan(dispFWHMError) || std::isinf(dispFWHMError)) ? 0 : qCeil(dispFWHMError * 100);
+        QString energyStr   = QString("%1(%2)").arg(dispEnergy, 0, 'f', 2).arg(eErr);
+        QString fwhmStr     = QString("%1(%2)").arg(dispFWHM, 0, 'f', 2).arg(wErr);
 
         QString dataRow = QString("%1%2%3%4")
             .arg(numberStr)
@@ -861,6 +1055,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(18) << energyStr.toStdString()
                   << std::setw(25) << gaussianIntegralStr.toStdString()
                   << std::setw(15) << fwhmStr.toStdString() << std::endl;
+
+        CommandPrompt::logInfo("AutoFit",
+            QString("AG fit: Energy=%1 keV, Area=%2, FWHM=%3 keV (step=%4)")
+                .arg(energyStr, gaussianIntegralStr, fwhmStr)
+                .arg(useStep ? QString::number(bkgStep, 'f', 2) : QString("off")));
     } else {
         QString headerRow = QString("%1%2%3%4")
             .arg("Peak#",   -10, QChar(' '))
@@ -875,8 +1074,10 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(25) << "Area"
                   << std::setw(15) << "Width" << std::endl;
 
-        QString centerStr   = QString("%1(%2)").arg(gaussianCenter, 0, 'f', 2).arg(qCeil(gaussianCenterError * 100));
-        QString fwhmStr     = QString("%1(%2)").arg(dispFWHM, 0, 'f', 2).arg(qCeil(dispFWHMError * 100));
+        const long long cErr = (std::isnan(gaussianCenterError) || std::isinf(gaussianCenterError)) ? 0 : qCeil(gaussianCenterError * 100);
+        const long long wErr = (std::isnan(dispFWHMError) || std::isinf(dispFWHMError)) ? 0 : qCeil(dispFWHMError * 100);
+        QString centerStr   = QString("%1(%2)").arg(gaussianCenter, 0, 'f', 2).arg(cErr);
+        QString fwhmStr     = QString("%1(%2)").arg(dispFWHM, 0, 'f', 2).arg(wErr);
 
         QString dataRow = QString("%1%2%3%4")
             .arg(numberStr)
@@ -890,6 +1091,11 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(18) << centerStr.toStdString()
                   << std::setw(25) << gaussianIntegralStr.toStdString()
                   << std::setw(15) << fwhmStr.toStdString() << std::endl;
+
+        CommandPrompt::logInfo("AutoFit",
+            QString("AG fit: Channel=%1, Area=%2, FWHM=%3 ch (step=%4)")
+                .arg(centerStr, gaussianIntegralStr, fwhmStr)
+                .arg(useStep ? QString::number(bkgStep, 'f', 2) : QString("off")));
     }
 
     // Show unfocused dialog with parameters in top right corner
@@ -900,12 +1106,17 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 
     QString redChi2Str = (redChi2 >= 1e4) ? QString::number(redChi2, 'g', 4) : QString::number(redChi2, 'f', 2);
 
-    QString autoHtml = "<div style='color:#abb2bf; font-family: monospace; font-size:11px;'>";
+    const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
+    const QString textCol = Design::getDialogTextColor().name();
+    const QString accentCol = Design::getDialogAccentColor().name();
+    const QString okCol = isDarkDlg ? "#4ade80" : "#15803d";
+
+    QString autoHtml = QString("<div style='color:%1; font-family: monospace; font-size:11px;'>").arg(textCol);
     autoHtml += "<div style='margin-bottom:2px;'>";
-    autoHtml += "<span style='color:#61afef; font-weight:bold;'>&#9654; Fit Quality</span><br>";
-    autoHtml += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:#98c379;'>%1</b><br>").arg(redChi2Str);
-    autoHtml += QString("&nbsp;&bull; Mean Residual: <b style='color:#61afef;'>%1%</b> (RMS: %2 cts)<br>")
-                    .arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
+    autoHtml += QString("<span style='color:%1; font-weight:bold;'>&#9654; Fit Quality</span><br>").arg(accentCol);
+    autoHtml += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:%1;'>%2</b><br>").arg(okCol, redChi2Str);
+    autoHtml += QString("&nbsp;&bull; Mean Residual: <b style='color:%1;'>%2%</b> (RMS: %3 cts)<br>")
+                    .arg(accentCol).arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
     autoHtml += "</div>";
     autoHtml += "</div>";
 
@@ -970,7 +1181,9 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     mainCanvas->m_lastFitType = 2;
 
-    mainCanvas->IdentifyLastClickedHistogram(mainCanvas->mousePilgrimX, mainCanvas->mousePilgrimY);
+    if (!mainCanvas->m_isRefitting) {
+        mainCanvas->IdentifyLastClickedHistogram(mainCanvas->mousePilgrimX, mainCanvas->mousePilgrimY);
+    }
 
     checkBackgrounds(mainCanvas->background_markers);
 
@@ -995,32 +1208,81 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     if (!mainCanvas->m_isRefitting) {
         mainCanvas->m_bkgFixed = false;
+        mainCanvas->m_multiPeakUseStep = false;
+        mainCanvas->m_bkgStepVal = 0.0;
         mainCanvas->m_peakFixedStates.assign(nPeaks, PeakParamState{});
     }
 
     // Check whether explicit background intervals were marked ('B' markers)
     const bool hasExplicitBkg = (mainCanvas->background_markers.size() >= 2);
+    const bool useStep = (!mainCanvas->m_bkgFixed && mainCanvas->m_multiPeakUseStep) ||
+                         (mainCanvas->m_bkgFixed && mainCanvas->m_bkgStepVal > 0.0);
+
+    // Robust 3-bin medians at range endpoints (used for linear fallback and Compton step initialization)
+    const Int_t bin0 = activeHist->FindBin(r0);
+    const Int_t bin1 = activeHist->FindBin(r1);
+    std::vector<Double_t> v0, v1;
+    for (int b = std::max(1, bin0 - 1); b <= std::min(activeHist->GetNbinsX(), bin0 + 1); ++b) v0.push_back(activeHist->GetBinContent(b));
+    for (int b = std::max(1, bin1 - 1); b <= std::min(activeHist->GetNbinsX(), bin1 + 1); ++b) v1.push_back(activeHist->GetBinContent(b));
+    std::sort(v0.begin(), v0.end());
+    std::sort(v1.begin(), v1.end());
+    const Double_t y0 = !v0.empty() ? v0[v0.size() / 2] : activeHist->GetBinContent(bin0);
+    const Double_t y1 = !v1.empty() ? v1[v1.size() / 2] : activeHist->GetBinContent(bin1);
+
+    // If explicit 'B' intervals exist on both sides of the fit range, anchor step levels from them
+    bool hasTwoSidedExplicitBkg = false;
+    Double_t stepBkgLeft = y0;
+    Double_t stepBkgRight = y1;
+    if (hasExplicitBkg) {
+        const Double_t midR = 0.5 * (r0 + r1);
+        std::vector<Double_t> leftBVals, rightBVals;
+        for (std::size_t k = 0; k + 1 < mainCanvas->background_markers.size(); k += 2) {
+            const Double_t bLo = std::min(mainCanvas->background_markers[k], mainCanvas->background_markers[k + 1]);
+            const Double_t bHi = std::max(mainCanvas->background_markers[k], mainCanvas->background_markers[k + 1]);
+            const Double_t bMid = 0.5 * (bLo + bHi);
+            const Int_t iLo = std::max(1, activeHist->FindBin(bLo));
+            const Int_t iHi = std::min(activeHist->GetNbinsX(), activeHist->FindBin(bHi));
+            auto &dst = (bMid < midR) ? leftBVals : rightBVals;
+            for (Int_t b = iLo; b <= iHi; ++b) {
+                dst.push_back(activeHist->GetBinContent(b));
+            }
+        }
+        if (!leftBVals.empty() && !rightBVals.empty()) {
+            std::sort(leftBVals.begin(), leftBVals.end());
+            std::sort(rightBVals.begin(), rightBVals.end());
+            stepBkgLeft = leftBVals[leftBVals.size() / 2];
+            stepBkgRight = rightBVals[rightBVals.size() / 2];
+            hasTwoSidedExplicitBkg = true;
+        }
+    }
+
+    const Double_t rawStep = std::max(0.0, stepBkgLeft - stepBkgRight);
+    const Double_t totalPeakAmpEst = std::max(1.0, maxValue - 0.5 * (stepBkgLeft + stepBkgRight));
+    const Double_t maxPhysStep = std::max(0.0, 0.05 * totalPeakAmpEst);
+    const Double_t stepHigh = hasTwoSidedExplicitBkg
+        ? std::max(2.0, rawStep * 1.5 + 2.0)
+        : std::max(2.0, std::min(rawStep * 1.5 + 2.0, maxPhysStep * 1.5 + 2.0));
+    const Double_t estStep = std::clamp(rawStep, 0.0, stepHigh);
 
     if (mainCanvas->m_bkgFixed) {
         mainCanvas->backgroundA1 = mainCanvas->m_bkgSlopeVal;
         mainCanvas->backgroundA0 = mainCanvas->m_bkgInterceptVal;
+    } else if (useStep) {
+        // Flat baseline on right side + ERFC Compton step rising toward low energy
+        mainCanvas->backgroundA1 = 0.0;
+        mainCanvas->backgroundA0 = stepBkgRight;
+        mainCanvas->m_bkgSlopeVal = 0.0;
+        mainCanvas->m_bkgInterceptVal = stepBkgRight;
+        mainCanvas->m_bkgStepVal = estStep;
     } else if (hasExplicitBkg) {
-        // Fit linear background over marked background regions and draw baseline
-        fitBackgroundHelper(mainCanvas, true, mainCanvas->getBackgroundFitMethod());
+        // Fit linear background over marked background regions (runMultiPeakFit draws the baseline itself)
+        fitBackgroundHelper(mainCanvas, true, mainCanvas->getBackgroundFitMethod(), false);
         mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
         mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
+        mainCanvas->m_bkgStepVal = 0.0;
     } else {
         // GASP behavior when no background markers are set:
         // Estimate initial linear baseline connecting range boundary channels using robust local medians
-        const Int_t bin0 = activeHist->FindBin(r0);
-        const Int_t bin1 = activeHist->FindBin(r1);
-        std::vector<Double_t> v0, v1;
-        for (int b = std::max(1, bin0 - 1); b <= std::min(activeHist->GetNbinsX(), bin0 + 1); ++b) v0.push_back(activeHist->GetBinContent(b));
-        for (int b = std::max(1, bin1 - 1); b <= std::min(activeHist->GetNbinsX(), bin1 + 1); ++b) v1.push_back(activeHist->GetBinContent(b));
-        std::sort(v0.begin(), v0.end());
-        std::sort(v1.begin(), v1.end());
-        const Double_t y0 = !v0.empty() ? v0[v0.size() / 2] : activeHist->GetBinContent(bin0);
-        const Double_t y1 = !v1.empty() ? v1[v1.size() / 2] : activeHist->GetBinContent(bin1);
         const Double_t dx = (r1 != r0) ? (r1 - r0) : 1.0;
         const Double_t estSlope = (y1 - y0) / dx;
         const Double_t estIntercept = y0 - estSlope * r0;
@@ -1031,9 +1293,12 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         mainCanvas->backgroundIntegralError = 0.0;
         mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
         mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
+        mainCanvas->m_bkgStepVal = 0.0;
     }
 
     const bool decoupleWidths = mainCanvas->m_uncoupleWidths;
+    const int stepIdx = decoupleWidths ? (2 + 3 * static_cast<int>(nPeaks))
+                                       : (3 + 2 * static_cast<int>(nPeaks));
 
     // Construct composite function:
     // Par 0: Background slope
@@ -1046,6 +1311,8 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
     //   Par 2 + 3*i: Amplitude of peak i
     //   Par 3 + 3*i: Centroid of peak i
     //   Par 4 + 3*i: Individual Gaussian width (Sigma) of peak i
+    // If useStep:
+    //   Par stepIdx: Total ERFC Compton step height S, distributed across peaks weighted by A_i / sum(A_j)
     std::string formulaStr = "[0]*x + [1]";
     if (!decoupleWidths) {
         for (std::size_t i = 0; i < nPeaks; ++i) {
@@ -1064,9 +1331,39 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         }
     }
 
+    if (useStep) {
+        if (nPeaks == 1) {
+            const int meanIdx = decoupleWidths ? 3 : 4;
+            const int sigIdx  = decoupleWidths ? 4 : 2;
+            formulaStr += " + [" + std::to_string(stepIdx) + "]*0.5*TMath::Erfc((x-["
+                        + std::to_string(meanIdx) + "])/(sqrt(2.0)*[" + std::to_string(sigIdx) + "]))";
+        } else {
+            std::string numStr;
+            std::string denStr;
+            for (std::size_t i = 0; i < nPeaks; ++i) {
+                const int ampIdx  = decoupleWidths ? (2 + 3 * static_cast<int>(i)) : (3 + 2 * static_cast<int>(i));
+                const int meanIdx = decoupleWidths ? (3 + 3 * static_cast<int>(i)) : (4 + 2 * static_cast<int>(i));
+                const int sigIdx  = decoupleWidths ? (4 + 3 * static_cast<int>(i)) : 2;
+                if (i > 0) {
+                    numStr += " + ";
+                    denStr += " + ";
+                }
+                numStr += "[" + std::to_string(ampIdx) + "]*TMath::Erfc((x-["
+                        + std::to_string(meanIdx) + "])/(sqrt(2.0)*[" + std::to_string(sigIdx) + "]))";
+                denStr += "[" + std::to_string(ampIdx) + "]";
+            }
+            formulaStr += " + [" + std::to_string(stepIdx) + "]*0.5*((" + numStr + ")/((" + denStr + ") + 1e-9))";
+        }
+    }
+
     TF1 *fullFunction = new TF1("fullFunction", formulaStr.c_str(), r0, r1 + 1.0);
+    fullFunction->SetNpx(500);
+    fullFunction->SetLineColor(TColor::GetColor(Design::getFitCurveColor().name().toUtf8().constData()));
     fullFunction->SetParName(0, "BkgSlope");
     fullFunction->SetParName(1, "BkgConst");
+    if (useStep) {
+        fullFunction->SetParName(stepIdx, "BkgStep");
+    }
 
     if (!decoupleWidths) {
         fullFunction->SetParName(2, "Sigma");
@@ -1110,6 +1407,23 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
     if (mainCanvas->m_bkgFixed) {
         fullFunction->FixParameter(0, mainCanvas->backgroundA1);
         fullFunction->FixParameter(1, mainCanvas->backgroundA0);
+        if (useStep) {
+            fullFunction->FixParameter(stepIdx, mainCanvas->m_bkgStepVal);
+        }
+    } else if (useStep) {
+        fullFunction->FixParameter(0, 0.0);
+        if (hasTwoSidedExplicitBkg) {
+            // Anchor right-side level and step height directly to user's explicit left/right 'B' sidebands
+            fullFunction->FixParameter(1, stepBkgRight);
+            fullFunction->FixParameter(stepIdx, rawStep);
+        } else {
+            const double bkgLow = std::max(0.0, stepBkgRight * 0.5 - 5.0);
+            const double bkgHigh = std::max(10.0, std::max(stepBkgRight, stepBkgLeft) * 1.5 + 5.0);
+            fullFunction->SetParameter(1, std::clamp(stepBkgRight, bkgLow, bkgHigh));
+            fullFunction->SetParLimits(1, bkgLow, bkgHigh);
+            fullFunction->SetParameter(stepIdx, estStep);
+            fullFunction->SetParLimits(stepIdx, 0.0, stepHigh);
+        }
     } else if (hasExplicitBkg) {
         // Fix background parameters from pre-fitted background line
         fullFunction->FixParameter(0, mainCanvas->backgroundA1);
@@ -1122,7 +1436,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     // Initialize individual peak amplitudes, centroids, and widths
     for (std::size_t i = 0; i < nPeaks; ++i) {
-        const Double_t peakChannel = mainCanvas->gauss_markers[i] + 0.5;
+        const Double_t peakChannel = mainCanvas->gauss_markers[i];
         const Int_t peakBin = activeHist->FindBin(peakChannel);
         const Double_t rawCounts = activeHist->GetBinContent(peakBin);
         const Double_t estBkg = mainCanvas->backgroundA1 * peakChannel + mainCanvas->backgroundA0;
@@ -1175,10 +1489,11 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         }
     }
 
-    // Run Minuit fit with Poisson Likelihood + Bin Integration ("Q R S I L"), fallback to ("Q M R S")
-    TFitResultPtr fitResult = activeHist->Fit(fullFunction, "Q R S I L", "same");
+    // Run Minuit fit with Poisson Likelihood + Bin Integration ("Q R S I L N"), fallback to ("Q M R S N")
+    // Option "N" avoids attaching duplicate cloned TF1 copies onto activeHist->GetListOfFunctions().
+    TFitResultPtr fitResult = activeHist->Fit(fullFunction, "Q R S I L N", "");
     if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
-        fitResult = activeHist->Fit(fullFunction, "Q M R S", "same");
+        fitResult = activeHist->Fit(fullFunction, "Q M R S N", "");
     }
 
     // Adaptive retry logic if fit failed to converge (status code 4)
@@ -1187,15 +1502,15 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         ROOT::Math::MinimizerOptions::SetDefaultTolerance(0.1);
         ROOT::Math::MinimizerOptions::SetDefaultMaxFunctionCalls(10000000);
 
-        fitResult = activeHist->Fit(fullFunction, "Q M R S", "same");
+        fitResult = activeHist->Fit(fullFunction, "Q M R S N", "");
 
         if (static_cast<int>(fitResult) == 4) {
             ROOT::Math::MinimizerOptions::SetDefaultTolerance(1.0);
-            fitResult = activeHist->Fit(fullFunction, "Q M R S", "same");
+            fitResult = activeHist->Fit(fullFunction, "Q M R S N", "");
 
             if (static_cast<int>(fitResult) == 4) {
                 ROOT::Math::MinimizerOptions::SetDefaultTolerance(10.0);
-                fitResult = activeHist->Fit(fullFunction, "Q M R S", "same");
+                fitResult = activeHist->Fit(fullFunction, "Q M R S N", "");
 
                 if (static_cast<int>(fitResult) == 4) {
                     const QString failMsg = "The fit has failed to converge despite adaptive retries. Some errors will not be calculated.\n";
@@ -1211,58 +1526,222 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         ROOT::Math::MinimizerOptions::SetDefaultMaxFunctionCalls(1630);
     }
 
-    // Post-fit evaluation for free background (when no explicit 'B' markers were provided and not fixed)
-    if (!hasExplicitBkg && !mainCanvas->m_bkgFixed) {
+    // Post-fit background evaluation
+    if (useStep) {
         mainCanvas->backgroundA1 = fullFunction->GetParameter(0);
         mainCanvas->backgroundA0 = fullFunction->GetParameter(1);
-        mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
-        mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
+        mainCanvas->m_bkgStepVal = fullFunction->GetParameter(stepIdx);
+        if (!mainCanvas->m_bkgFixed) {
+            mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
+            mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
+        }
+    } else {
+        mainCanvas->m_bkgStepVal = 0.0;
+        if (!hasExplicitBkg && !mainCanvas->m_bkgFixed) {
+            mainCanvas->backgroundA1 = fullFunction->GetParameter(0);
+            mainCanvas->backgroundA0 = fullFunction->GetParameter(1);
+            mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
+            mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
+        }
     }
 
-    TF1 bkgTF1("bkgTF1", "[0]*x + [1]", r0, r1 + 1.0);
+    // Build background-only TF1 (linear or amplitude-weighted ERFC step)
+    std::string bkgFormulaStr = "[0]*x + [1]";
+    std::vector<Double_t> bkgStepParams;
+    if (useStep) {
+        Double_t sumAmp = 0.0;
+        for (std::size_t i = 0; i < nPeaks; ++i) {
+            const int ampIdx = decoupleWidths ? (2 + 3 * static_cast<int>(i)) : (3 + 2 * static_cast<int>(i));
+            sumAmp += std::max(0.0, fullFunction->GetParameter(ampIdx));
+        }
+        if (sumAmp <= 1e-9) sumAmp = static_cast<Double_t>(nPeaks);
+        for (std::size_t i = 0; i < nPeaks; ++i) {
+            const int ampIdx  = decoupleWidths ? (2 + 3 * static_cast<int>(i)) : (3 + 2 * static_cast<int>(i));
+            const int meanIdx = decoupleWidths ? (3 + 3 * static_cast<int>(i)) : (4 + 2 * static_cast<int>(i));
+            const int sigIdx  = decoupleWidths ? (4 + 3 * static_cast<int>(i)) : 2;
+            const Double_t weight = (sumAmp > 1e-9) ? (std::max(0.0, fullFunction->GetParameter(ampIdx)) / sumAmp)
+                                                    : (1.0 / static_cast<Double_t>(nPeaks));
+            const int pW = 2 + 3 * static_cast<int>(i);
+            const int pM = 3 + 3 * static_cast<int>(i);
+            const int pS = 4 + 3 * static_cast<int>(i);
+            bkgFormulaStr += " + [" + std::to_string(pW) + "]*0.5*TMath::Erfc((x-["
+                           + std::to_string(pM) + "])/(sqrt(2.0)*[" + std::to_string(pS) + "]))";
+            bkgStepParams.push_back(mainCanvas->m_bkgStepVal * weight);
+            bkgStepParams.push_back(fullFunction->GetParameter(meanIdx));
+            bkgStepParams.push_back(std::max(1e-6, std::abs(fullFunction->GetParameter(sigIdx))));
+        }
+    }
+
+    TF1 bkgTF1("bkgTF1", bkgFormulaStr.c_str(), r0, r1 + 1.0);
     bkgTF1.SetParameter(0, mainCanvas->backgroundA1);
     bkgTF1.SetParameter(1, mainCanvas->backgroundA0);
+    for (std::size_t k = 0; k < bkgStepParams.size(); ++k) {
+        bkgTF1.SetParameter(static_cast<int>(2 + k), bkgStepParams[k]);
+    }
     mainCanvas->backgroundIntegral = bkgTF1.Integral(r0, r1 + 1.0);
 
-    if (fitResult.Get() && fitResult->IsValid() && !hasExplicitBkg && !mainCanvas->m_bkgFixed) {
-        TMatrixDSym bkgCov(2);
-        bkgCov(0, 0) = fitResult->GetCovarianceMatrix()(0, 0);
-        bkgCov(0, 1) = fitResult->GetCovarianceMatrix()(0, 1);
-        bkgCov(1, 0) = fitResult->GetCovarianceMatrix()(1, 0);
-        bkgCov(1, 1) = fitResult->GetCovarianceMatrix()(1, 1);
-        mainCanvas->backgroundIntegralError = bkgTF1.IntegralError(
-            r0, r1 + 1.0, bkgTF1.GetParameters(), bkgCov.GetMatrixArray());
-    } else if (mainCanvas->m_bkgFixed) {
+    // When background is jointly fitted (!hasExplicitBkg), the full fit covariance matrix already
+    // propagates background uncertainty into each peak's analyticGaussianAreaError(). Only add
+    // backgroundIntegralError externally when background was pre-fitted from explicit 'B' sidebands.
+    if (!hasExplicitBkg || mainCanvas->m_bkgFixed || useStep) {
         mainCanvas->backgroundIntegralError = 0.0;
     }
 
-    // Ensure mainCanvas->backgroundFunction is updated for zoom HUD
-    if (!mainCanvas->backgroundFunction) {
-        mainCanvas->backgroundFunction = new TF1("backgroundFunction", "[0]*x+[1]", 0, 10240);
-    }
-    mainCanvas->backgroundFunction->SetRange(r0, r1 + 1.0);
-    mainCanvas->backgroundFunction->SetParameter(0, mainCanvas->backgroundA1);
-    mainCanvas->backgroundFunction->SetParameter(1, mainCanvas->backgroundA0);
+    // Activate selected pad and clean up previous refit curves so toggling options never overdraws
+    const Int_t selI = mainCanvas->SelectedElement_i;
+    const Int_t selJ = mainCanvas->SelectedElement_j;
+    TVirtualPad *activePad = (mainCanvas->canvas && mainCanvas->canvas->getCanvas())
+        ? mainCanvas->canvas->getCanvas()->cd((selI - 1) * mainCanvas->maxElement_j + selJ)
+        : nullptr;
 
-    // Draw fitted or fixed baseline line on canvas
-    const Double_t xStart = r0;
-    const Double_t xEnd   = r1;
-    const Double_t yStart = mainCanvas->backgroundA1 * xStart + mainCanvas->backgroundA0;
-    const Double_t yEnd   = mainCanvas->backgroundA1 * xEnd   + mainCanvas->backgroundA0;
-
-    if (mainCanvas->multiPeakBkgLine) {
-        if (mainCanvas->listOfObjectsDrawnOnScreen.FindObject(mainCanvas->multiPeakBkgLine)) {
-            mainCanvas->listOfObjectsDrawnOnScreen.Remove(mainCanvas->multiPeakBkgLine);
-            delete mainCanvas->multiPeakBkgLine;
+    auto removeDrawnObj = [&](TObject *obj) {
+        if (!obj) return;
+        if (activePad && activePad->GetListOfPrimitives()) {
+            activePad->GetListOfPrimitives()->Remove(obj);
         }
+        if (mainCanvas->canvas && mainCanvas->canvas->getCanvas() &&
+            mainCanvas->canvas->getCanvas()->GetListOfPrimitives()) {
+            mainCanvas->canvas->getCanvas()->GetListOfPrimitives()->Remove(obj);
+        }
+        if (mainCanvas->listOfObjectsDrawnOnScreen.FindObject(obj)) {
+            mainCanvas->listOfObjectsDrawnOnScreen.Remove(obj);
+            delete obj;
+        }
+    };
+
+    if (mainCanvas->m_isRefitting && mainCanvas->multiPeakFullFunc) {
+        removeDrawnObj(mainCanvas->multiPeakFullFunc);
+        mainCanvas->multiPeakFullFunc = nullptr;
+    }
+    if (mainCanvas->m_isRefitting) {
+        for (TF1 *comp : mainCanvas->multiPeakComponentFuncs) {
+            removeDrawnObj(comp);
+        }
+        mainCanvas->multiPeakComponentFuncs.clear();
+    }
+    if (mainCanvas->multiPeakBkgLine) {
+        removeDrawnObj(mainCanvas->multiPeakBkgLine);
         mainCanvas->multiPeakBkgLine = nullptr;
     }
+    if (mainCanvas->multiPeakBkgFunc) {
+        removeDrawnObj(mainCanvas->multiPeakBkgFunc);
+        mainCanvas->multiPeakBkgFunc = nullptr;
+    }
 
-    mainCanvas->multiPeakBkgLine = new TLine(xStart, yStart, xEnd, yEnd);
-    mainCanvas->multiPeakBkgLine->SetLineColor(kBlue);
-    mainCanvas->multiPeakBkgLine->SetLineWidth(2);
-    mainCanvas->multiPeakBkgLine->Draw("same");
-    mainCanvas->listOfObjectsDrawnOnScreen.Add(mainCanvas->multiPeakBkgLine);
+    // Replace full-height R-range hatching box (fill style 3004) with an above-curve hatched polygon
+    // spanning from fullFunction(x) up to the pad top frame, leaving the area under the fit curves clean.
+    {
+        std::vector<TObject*> rangeHatchObjs;
+        TIter nextDrawn(&mainCanvas->listOfObjectsDrawnOnScreen);
+        while (TObject *obj = nextDrawn()) {
+            if (TBox *box = dynamic_cast<TBox*>(obj)) {
+                if (box->GetFillStyle() == 3004) {
+                    rangeHatchObjs.push_back(obj);
+                }
+            } else if (dynamic_cast<AboveCurveHatchPolygon*>(obj)) {
+                rangeHatchObjs.push_back(obj);
+            }
+        }
+        for (TObject *hObj : rangeHatchObjs) {
+            removeDrawnObj(hObj);
+        }
+
+        const int nSamples = 160;
+        std::vector<Double_t> hx(nSamples + 1), hy(nSamples + 1);
+        for (int s = 0; s <= nSamples; ++s) {
+            const Double_t sx = r0 + (r1 - r0) * (static_cast<Double_t>(s) / nSamples);
+            hx[s] = sx;
+            hy[s] = fullFunction->Eval(sx);
+        }
+        const Color_t rangeCol = TColor::GetColor(Design::getRangeMarkerColor().name().toUtf8().constData());
+        AboveCurveHatchPolygon *aboveHatch = new AboveCurveHatchPolygon(hx, hy);
+        aboveHatch->SetFillColor(rangeCol);
+        aboveHatch->SetFillStyle(3004);
+        aboveHatch->SetLineColor(rangeCol);
+        aboveHatch->SetLineWidth(0);
+        aboveHatch->Draw("F same");
+        mainCanvas->listOfObjectsDrawnOnScreen.Add(aboveHatch);
+    }
+
+    // Draw dashed individual peak component curves (baseline + single peak) for multiplets (N > 1)
+    const Color_t fitColor = TColor::GetColor(Design::getFitCurveColor().name().toUtf8().constData());
+    if (nPeaks > 1) {
+        const int nBkgParams = 2 + static_cast<int>(bkgStepParams.size());
+        const std::string compFormula = bkgFormulaStr
+            + " + [" + std::to_string(nBkgParams) + "]*exp(-0.5*((x-["
+            + std::to_string(nBkgParams + 1) + "])/[" + std::to_string(nBkgParams + 2) + "])^2)";
+        for (std::size_t i = 0; i < nPeaks; ++i) {
+            const int ampIdx  = decoupleWidths ? (2 + 3 * static_cast<int>(i)) : (3 + 2 * static_cast<int>(i));
+            const int meanIdx = decoupleWidths ? (3 + 3 * static_cast<int>(i)) : (4 + 2 * static_cast<int>(i));
+            const int sigIdx  = decoupleWidths ? (4 + 3 * static_cast<int>(i)) : 2;
+            TF1 *compFunc = new TF1(Form("multiPeakComp_%zu", i + 1), compFormula.c_str(), r0, r1 + 1.0);
+            compFunc->SetNpx(500);
+            compFunc->SetParameter(0, mainCanvas->backgroundA1);
+            compFunc->SetParameter(1, mainCanvas->backgroundA0);
+            for (std::size_t k = 0; k < bkgStepParams.size(); ++k) {
+                compFunc->SetParameter(static_cast<int>(2 + k), bkgStepParams[k]);
+            }
+            compFunc->SetParameter(nBkgParams,     fullFunction->GetParameter(ampIdx));
+            compFunc->SetParameter(nBkgParams + 1, fullFunction->GetParameter(meanIdx));
+            compFunc->SetParameter(nBkgParams + 2, std::max(1e-6, std::abs(fullFunction->GetParameter(sigIdx))));
+            compFunc->SetLineColor(fitColor);
+            compFunc->SetLineStyle(9);
+            compFunc->SetLineWidth(2);
+            compFunc->Draw("same");
+            mainCanvas->listOfObjectsDrawnOnScreen.Add(compFunc);
+            mainCanvas->multiPeakComponentFuncs.push_back(compFunc);
+        }
+    }
+
+    // Draw composite fit curve on top
+    fullFunction->Draw("same");
+    mainCanvas->listOfObjectsDrawnOnScreen.Add(fullFunction);
+    mainCanvas->multiPeakFullFunc = fullFunction;
+
+    // Update mainCanvas->backgroundFunction for ZoomHUD
+    if (mainCanvas->backgroundFunction) {
+        if (activePad && activePad->GetListOfPrimitives()) {
+            activePad->GetListOfPrimitives()->Remove(mainCanvas->backgroundFunction);
+        }
+        auto &afVec = mainCanvas->autoFitMarkers[selI][selJ];
+        if (std::find(afVec.begin(), afVec.end(), mainCanvas->backgroundFunction) == afVec.end()) {
+            delete mainCanvas->backgroundFunction;
+        }
+        mainCanvas->backgroundFunction = nullptr;
+    }
+    mainCanvas->backgroundFunction = new TF1("backgroundFunction", bkgFormulaStr.c_str(), r0, r1 + 1.0);
+    mainCanvas->backgroundFunction->SetNpx(500);
+    mainCanvas->backgroundFunction->SetParameter(0, mainCanvas->backgroundA1);
+    mainCanvas->backgroundFunction->SetParameter(1, mainCanvas->backgroundA0);
+    for (std::size_t k = 0; k < bkgStepParams.size(); ++k) {
+        mainCanvas->backgroundFunction->SetParameter(static_cast<int>(2 + k), bkgStepParams[k]);
+    }
+
+    // Draw fitted or fixed baseline (stepped TF1 when Compton step is active, straight TLine otherwise)
+    const Color_t bkgColor = TColor::GetColor(Design::getBackgroundCurveColor().name().toUtf8().constData());
+    if (useStep) {
+        mainCanvas->multiPeakBkgFunc = new TF1("multiPeakBkgFunc", bkgFormulaStr.c_str(), r0, r1 + 1.0);
+        mainCanvas->multiPeakBkgFunc->SetNpx(500);
+        mainCanvas->multiPeakBkgFunc->SetParameter(0, mainCanvas->backgroundA1);
+        mainCanvas->multiPeakBkgFunc->SetParameter(1, mainCanvas->backgroundA0);
+        for (std::size_t k = 0; k < bkgStepParams.size(); ++k) {
+            mainCanvas->multiPeakBkgFunc->SetParameter(static_cast<int>(2 + k), bkgStepParams[k]);
+        }
+        mainCanvas->multiPeakBkgFunc->SetLineColor(bkgColor);
+        mainCanvas->multiPeakBkgFunc->SetLineWidth(2);
+        mainCanvas->multiPeakBkgFunc->Draw("same");
+        mainCanvas->listOfObjectsDrawnOnScreen.Add(mainCanvas->multiPeakBkgFunc);
+    } else {
+        const Double_t xStart = r0;
+        const Double_t xEnd   = r1 + 1.0;
+        const Double_t yStart = mainCanvas->backgroundA1 * xStart + mainCanvas->backgroundA0;
+        const Double_t yEnd   = mainCanvas->backgroundA1 * xEnd   + mainCanvas->backgroundA0;
+        mainCanvas->multiPeakBkgLine = new TLine(xStart, yStart, xEnd, yEnd);
+        mainCanvas->multiPeakBkgLine->SetLineColor(bkgColor);
+        mainCanvas->multiPeakBkgLine->SetLineWidth(2);
+        mainCanvas->multiPeakBkgLine->Draw("same");
+        mainCanvas->listOfObjectsDrawnOnScreen.Add(mainCanvas->multiPeakBkgLine);
+    }
 
     // Calculate fit quality metrics: RMS residual, Mean Relative Residual (%), and Pearson chi2 over [r0, r1]
     Double_t sumSqDiff = 0.0;
@@ -1324,12 +1803,17 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     QString redChi2Str = (redChi2 >= 1e4) ? QString::number(redChi2, 'g', 4) : QString::number(redChi2, 'f', 2);
 
-    QString html = "<div style='color:#abb2bf; font-family: monospace; font-size:11px;'>";
+    const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
+    const QString textCol = Design::getDialogTextColor().name();
+    const QString accentCol = Design::getDialogAccentColor().name();
+    const QString okCol = isDarkDlg ? "#4ade80" : "#15803d";
+
+    QString html = QString("<div style='color:%1; font-family: monospace; font-size:11px;'>").arg(textCol);
     html += "<div style='margin-bottom:2px;'>";
-    html += "<span style='color:#61afef; font-weight:bold;'>&#9654; Fit Quality</span><br>";
-    html += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:#98c379;'>%1</b><br>").arg(redChi2Str);
-    html += QString("&nbsp;&bull; Mean Residual: <b style='color:#61afef;'>%1%</b> (RMS: %2 cts)<br>")
-                .arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
+    html += QString("<span style='color:%1; font-weight:bold;'>&#9654; Fit Quality</span><br>").arg(accentCol);
+    html += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:%1;'>%2</b><br>").arg(okCol, redChi2Str);
+    html += QString("&nbsp;&bull; Mean Residual: <b style='color:%1;'>%2%</b> (RMS: %3 cts)<br>")
+                .arg(accentCol).arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
     html += "</div>";
     html += "</div>";
 
@@ -1368,15 +1852,11 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
         Double_t fitIntegralError = 0.0;
         if (fitResult.Get() && fitResult->IsValid()) {
-            TMatrixDSym peakCov(3);
-            const int pIndices[3] = { ampIdx, meanIdx, sigIdx };
-            for (int r = 0; r < 3; ++r) {
-                for (int c = 0; c < 3; ++c) {
-                    peakCov(r, c) = fitResult->GetCovarianceMatrix()(pIndices[r], pIndices[c]);
-                }
-            }
-            fitIntegralError = tempGaussFunction.IntegralError(
-                r0, r1 + 1.0, tempGaussFunction.GetParameters(), peakCov.GetMatrixArray());
+            const TMatrixDSym &cov = fitResult->GetCovarianceMatrix();
+            fitIntegralError = analyticGaussianAreaError(
+                fullFunction->GetParameter(ampIdx),
+                curSigma,
+                cov(ampIdx, ampIdx), cov(sigIdx, sigIdx), cov(ampIdx, sigIdx));
         }
 
         // Combined uncertainty: Gaussian peak integral error + background uncertainty
@@ -1439,6 +1919,11 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
                       << std::setw(18) << energyStr.toStdString()
                       << std::setw(25) << areaStr.toStdString()
                       << std::setw(15) << fwhmStr.toStdString() << std::endl;
+
+            CommandPrompt::logInfo("MultiFit",
+                QString("CV Peak #%1: Energy=%2 keV, Area=%3, FWHM=%4 keV (step=%5)")
+                    .arg(i + 1).arg(energyStr, areaStr, fwhmStr)
+                    .arg(useStep ? QString::number(mainCanvas->m_bkgStepVal, 'f', 2) : QString("off")));
         } else {
             long long roundedCenterErr = (std::isnan(centerErr) || std::isinf(centerErr)) ? 0 : qCeil(centerErr * 100);
             QString centerWithErrStr = QString("%1(%2)").arg(peakCenter, 0, 'f', 2).arg(roundedCenterErr);
@@ -1455,6 +1940,11 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
                       << std::setw(18) << centerWithErrStr.toStdString()
                       << std::setw(25) << areaStr.toStdString()
                       << std::setw(15) << fwhmStr.toStdString() << std::endl;
+
+            CommandPrompt::logInfo("MultiFit",
+                QString("CV Peak #%1: Channel=%2, Area=%3, FWHM=%4 ch (step=%5)")
+                    .arg(i + 1).arg(centerWithErrStr, areaStr, fwhmStr)
+                    .arg(useStep ? QString::number(mainCanvas->m_bkgStepVal, 'f', 2) : QString("off")));
         }
 
         // Record fitted peak data for interactive peak dialog cards
@@ -1473,9 +1963,6 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     if (mainCanvas->m_isAreaLoggingEnabled && nPeaks > 0) {
         mainCanvas->writeAreaLogHeader(true);
-        TF1 bkgTF1_log("bkgTF1_log", "[0]*x + [1]", r0, r1);
-        bkgTF1_log.SetParameter(0, mainCanvas->backgroundA1);
-        bkgTF1_log.SetParameter(1, mainCanvas->backgroundA0);
 
         for (std::size_t i = 0; i < nPeaks; ++i) {
             double bkgForPeak = 0.0;
@@ -1485,7 +1972,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
                 double pMin = (i == 0) ? r0 : 0.5 * (peakCenters[i - 1] + peakCenters[i]);
                 double pMax = (i + 1 == nPeaks) ? r1 : 0.5 * (peakCenters[i] + peakCenters[i + 1]);
                 if (pMax > pMin) {
-                    bkgForPeak = bkgTF1_log.Integral(pMin, pMax);
+                    bkgForPeak = bkgTF1.Integral(pMin, pMax);
                 }
             }
             double grossArea = peaks[i].netArea + bkgForPeak;
@@ -1546,124 +2033,33 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
 {
     if (!mainCanvas) return;
 
-    QString upArrowPath, downArrowPath;
-    ensureSpinArrowIcons(upArrowPath, downArrowPath);
+    auto applyThemeToFitDialog = [](QDialog *dlg) {
+        if (!dlg) return;
+        dlg->setFont(Design::getDialogFont());
+        const QString baseStyle = Design::getDialogStyleSheet();
+        const QString promptBg = Design::getPromptBackgroundColor().name();
+        const QString textCol = Design::getDialogTextColor().name();
+        const QString accentCol = Design::getDialogAccentColor().name();
+        dlg->setStyleSheet(
+            baseStyle +
+            QString(
+                "QTextBrowser {"
+                "    background-color: %1;"
+                "    color: %2;"
+                "    border: 1px solid %3;"
+                "    border-radius: 4px;"
+                "    font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace;"
+                "    font-size: 11px;"
+                "    padding: 6px;"
+                "}"
+            ).arg(promptBg, textCol, accentCol));
+    };
 
     if (!mainCanvas->fitParamsDialog) {
         mainCanvas->fitParamsDialog = new QDialog(mainCanvas, Qt::Tool | Qt::WindowStaysOnTopHint);
         mainCanvas->fitParamsDialog->setAttribute(Qt::WA_ShowWithoutActivating, true);
         mainCanvas->fitParamsDialog->setFocusPolicy(Qt::NoFocus);
-        mainCanvas->fitParamsDialog->setStyleSheet(QString(
-            "QDialog, QWidget {"
-            "    background-color: #1e1e24;"
-            "    color: #e0e0e0;"
-            "}"
-            "QDialog {"
-            "    border: 1px solid #4f5b66;"
-            "    border-radius: 6px;"
-            "}"
-            "QTextBrowser {"
-            "    background-color: #181a1f;"
-            "    color: #dcdfe4;"
-            "    border: 1px solid #2c313a;"
-            "    border-radius: 4px;"
-            "    font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace;"
-            "    font-size: 11px;"
-            "    padding: 6px;"
-            "}"
-            "QGroupBox {"
-            "    background-color: transparent;"
-            "    border: 1px solid #3e4451;"
-            "    border-radius: 5px;"
-            "    margin-top: 8px;"
-            "    padding: 8px 6px 6px 6px;"
-            "    font-size: 11px;"
-            "    font-weight: bold;"
-            "    color: #61afef;"
-            "}"
-            "QGroupBox::title {"
-            "    subcontrol-origin: margin;"
-            "    subcontrol-position: top left;"
-            "    left: 8px;"
-            "    padding: 0 4px;"
-            "}"
-            "QDoubleSpinBox {"
-            "    background-color: #181a1f;"
-            "    color: #e5c07b;"
-            "    border: 1px solid #3e4451;"
-            "    border-radius: 3px;"
-            "    padding: 2px 22px 2px 4px;"
-            "    font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace;"
-            "    font-size: 11px;"
-            "}"
-            "QDoubleSpinBox:focus {"
-            "    border: 1px solid #61afef;"
-            "}"
-            "QDoubleSpinBox:disabled {"
-            "    background-color: #21252b;"
-            "    color: #5c6370;"
-            "    border: 1px solid #2c313a;"
-            "}"
-            "QDoubleSpinBox::up-button {"
-            "    subcontrol-origin: border;"
-            "    subcontrol-position: top right;"
-            "    width: 18px;"
-            "    height: 11px;"
-            "    background-color: #2c313a;"
-            "    border-left: 1px solid #3e4451;"
-            "    border-bottom: 1px solid #3e4451;"
-            "}"
-            "QDoubleSpinBox::up-button:hover {"
-            "    background-color: #3e4451;"
-            "}"
-            "QDoubleSpinBox::up-arrow {"
-            "    image: url(%1);"
-            "    width: 8px;"
-            "    height: 5px;"
-            "}"
-            "QDoubleSpinBox::down-button {"
-            "    subcontrol-origin: border;"
-            "    subcontrol-position: bottom right;"
-            "    width: 18px;"
-            "    height: 11px;"
-            "    background-color: #2c313a;"
-            "    border-left: 1px solid #3e4451;"
-            "}"
-            "QDoubleSpinBox::down-button:hover {"
-            "    background-color: #3e4451;"
-            "}"
-            "QDoubleSpinBox::down-arrow {"
-            "    image: url(%2);"
-            "    width: 8px;"
-            "    height: 5px;"
-            "}"
-            "QLabel {"
-            "    background-color: transparent;"
-            "    color: #abb2bf;"
-            "    font-size: 11px;"
-            "}"
-            "QCheckBox {"
-            "    background-color: transparent;"
-            "    color: #abb2bf;"
-            "    font-size: 11px;"
-            "}"
-            "QCheckBox::indicator {"
-            "    width: 13px;"
-            "    height: 13px;"
-            "}"
-            "QPushButton {"
-            "    background-color: #2c313a;"
-            "    color: #abb2bf;"
-            "    border: 1px solid #3e4451;"
-            "    border-radius: 4px;"
-            "    padding: 4px 14px;"
-            "    font-size: 11px;"
-            "}"
-            "QPushButton:hover {"
-            "    background-color: #3e4451;"
-            "    color: #ffffff;"
-            "}"
-        ).arg(upArrowPath, downArrowPath));
+        applyThemeToFitDialog(mainCanvas->fitParamsDialog);
 
         QVBoxLayout *layout = new QVBoxLayout(mainCanvas->fitParamsDialog);
         layout->setContentsMargins(8, 8, 8, 8);
@@ -1682,17 +2078,22 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
 
         mainCanvas->chkFixBackground = new QCheckBox("Fix background parameters", bkgGroup);
         mainCanvas->chkFixBackground->setFocusPolicy(Qt::NoFocus);
-        mainCanvas->chkFixBackground->setToolTip("Lock background slope and intercept during fit");
+        mainCanvas->chkFixBackground->setToolTip("Lock background slope, intercept, and step during fit");
         bkgLayout->addWidget(mainCanvas->chkFixBackground);
 
+        mainCanvas->chkUseComptonStep = new QCheckBox("Use Compton step (ERFC)", bkgGroup);
+        mainCanvas->chkUseComptonStep->setFocusPolicy(Qt::NoFocus);
+        mainCanvas->chkUseComptonStep->setToolTip("Enable or disable the ERFC photopeak background step in AutoFit");
+        bkgLayout->addWidget(mainCanvas->chkUseComptonStep);
+
         QHBoxLayout *bkgMethodRow = new QHBoxLayout();
-        QLabel *lblBkgMethod = new QLabel("Init Method:", bkgGroup);
+        mainCanvas->lblBkgMethod = new QLabel("Init Method:", bkgGroup);
         mainCanvas->comboBkgMethod = new QComboBox(bkgGroup);
         mainCanvas->comboBkgMethod->setFocusPolicy(Qt::NoFocus);
         mainCanvas->comboBkgMethod->addItem("OLS (Default)", static_cast<int>(BackgroundFitMethod::OLS));
         mainCanvas->comboBkgMethod->addItem("2-Pass IRLS", static_cast<int>(BackgroundFitMethod::ModelWLS));
         mainCanvas->comboBkgMethod->addItem("Poisson WLS (1/y)", static_cast<int>(BackgroundFitMethod::PoissonWLS));
-        bkgMethodRow->addWidget(lblBkgMethod);
+        bkgMethodRow->addWidget(mainCanvas->lblBkgMethod);
         bkgMethodRow->addWidget(mainCanvas->comboBkgMethod, 1);
         bkgLayout->addLayout(bkgMethodRow);
 
@@ -1715,10 +2116,19 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
         mainCanvas->spinBkgIntercept->setSingleStep(1.0);
         mainCanvas->spinBkgIntercept->setEnabled(false);
 
+        mainCanvas->lblBkgStep = new QLabel("Step (S):", bkgGroup);
+        mainCanvas->spinBkgStep = new QDoubleSpinBox(bkgGroup);
+        mainCanvas->spinBkgStep->setRange(0.0, 1e9);
+        mainCanvas->spinBkgStep->setDecimals(2);
+        mainCanvas->spinBkgStep->setSingleStep(1.0);
+        mainCanvas->spinBkgStep->setEnabled(false);
+
         grid->addWidget(lblSlope, 0, 0);
         grid->addWidget(mainCanvas->spinBkgSlope, 0, 1);
         grid->addWidget(lblInt, 1, 0);
         grid->addWidget(mainCanvas->spinBkgIntercept, 1, 1);
+        grid->addWidget(mainCanvas->lblBkgStep, 2, 0);
+        grid->addWidget(mainCanvas->spinBkgStep, 2, 1);
         bkgLayout->addLayout(grid);
 
         layout->addWidget(bkgGroup);
@@ -1745,6 +2155,9 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
             if (mainCanvas->spinBkgIntercept) {
                 mainCanvas->m_bkgInterceptVal = mainCanvas->spinBkgIntercept->value();
             }
+            if (mainCanvas->spinBkgStep) {
+                mainCanvas->m_bkgStepVal = mainCanvas->spinBkgStep->value();
+            }
 
             mainCanvas->m_isRefitting = true;
             if (mainCanvas->m_lastFitType == 1) {
@@ -1763,6 +2176,9 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
             if (mainCanvas->spinBkgIntercept) {
                 mainCanvas->m_bkgInterceptVal = mainCanvas->spinBkgIntercept->value();
             }
+            if (mainCanvas->spinBkgStep) {
+                mainCanvas->m_bkgStepVal = mainCanvas->spinBkgStep->value();
+            }
             mainCanvas->bkgDebounceTimer->start(1000);
         };
 
@@ -1773,6 +2189,19 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
             }
             if (mainCanvas->spinBkgIntercept) {
                 mainCanvas->spinBkgIntercept->setEnabled(checked);
+            }
+            if (mainCanvas->spinBkgStep) {
+                mainCanvas->spinBkgStep->setEnabled(checked);
+            }
+            restartDebounceTimer();
+        });
+
+        QObject::connect(mainCanvas->chkUseComptonStep, &QCheckBox::toggled, mainCanvas, [mainCanvas, restartDebounceTimer](bool checked) {
+            if (mainCanvas->m_lastFitType == 1) {
+                mainCanvas->m_autoFitStepOverride = true;
+                mainCanvas->m_autoFitUseStep = checked;
+            } else {
+                mainCanvas->m_multiPeakUseStep = checked;
             }
             restartDebounceTimer();
         });
@@ -1791,6 +2220,12 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
         });
 
         QObject::connect(mainCanvas->spinBkgIntercept, QOverload<double>::of(&QDoubleSpinBox::valueChanged), mainCanvas, [mainCanvas, restartDebounceTimer](double) {
+            if (mainCanvas->m_bkgFixed) {
+                restartDebounceTimer();
+            }
+        });
+
+        QObject::connect(mainCanvas->spinBkgStep, QOverload<double>::of(&QDoubleSpinBox::valueChanged), mainCanvas, [mainCanvas, restartDebounceTimer](double) {
             if (mainCanvas->m_bkgFixed) {
                 restartDebounceTimer();
             }
@@ -1867,6 +2302,34 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
         mainCanvas->spinBkgIntercept->blockSignals(false);
     }
 
+    const bool isAutoFitMode = (mainCanvas->m_lastFitType == 1);
+    const bool stepChecked = isAutoFitMode ? mainCanvas->m_autoFitUseStep : mainCanvas->m_multiPeakUseStep;
+    if (mainCanvas->lblBkgMethod) mainCanvas->lblBkgMethod->setVisible(!isAutoFitMode);
+    if (mainCanvas->comboBkgMethod) {
+        mainCanvas->comboBkgMethod->setVisible(!isAutoFitMode);
+        mainCanvas->comboBkgMethod->setEnabled(!isFixed && !stepChecked);
+    }
+    if (mainCanvas->chkUseComptonStep) {
+        mainCanvas->chkUseComptonStep->setVisible(true);
+        mainCanvas->chkUseComptonStep->blockSignals(true);
+        mainCanvas->chkUseComptonStep->setChecked(stepChecked);
+        mainCanvas->chkUseComptonStep->setEnabled(!isFixed);
+        mainCanvas->chkUseComptonStep->blockSignals(false);
+    }
+    if (mainCanvas->lblBkgStep) mainCanvas->lblBkgStep->setVisible(true);
+    if (mainCanvas->spinBkgStep) {
+        mainCanvas->spinBkgStep->setVisible(true);
+        mainCanvas->spinBkgStep->blockSignals(true);
+        const double stepVal = mainCanvas->m_bkgStepVal;
+        const double stepInc = std::max(0.1, std::abs(stepVal) * 0.05);
+        mainCanvas->spinBkgStep->setDecimals(2);
+        mainCanvas->spinBkgStep->setSingleStep(stepInc);
+        mainCanvas->spinBkgStep->setValue(stepVal);
+        mainCanvas->spinBkgStep->setEnabled(isFixed);
+        mainCanvas->spinBkgStep->setToolTip("ERFC Compton step height (S). Editable when Fix background parameters is checked.");
+        mainCanvas->spinBkgStep->blockSignals(false);
+    }
+
     if (mainCanvas->chkFixBackground) {
         mainCanvas->chkFixBackground->blockSignals(true);
         mainCanvas->chkFixBackground->setChecked(isFixed);
@@ -1895,7 +2358,7 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
         grpLayout->setSpacing(4);
 
         ctrl.lblNetArea = new QLabel(ctrl.groupBox);
-        ctrl.lblNetArea->setStyleSheet("color: #abb2bf; font-size: 11px; font-weight: normal;");
+        ctrl.lblNetArea->setStyleSheet("font-size: 11px; font-weight: normal;");
         grpLayout->addWidget(ctrl.lblNetArea);
 
         QGridLayout *pGrid = new QGridLayout();
@@ -2133,6 +2596,7 @@ void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, cons
         }
     }
 
+    applyThemeToFitDialog(mainCanvas->fitParamsDialog);
     mainCanvas->fitParamsDialog->setWindowTitle(title);
 
     if (mainCanvas->comboBkgMethod) {

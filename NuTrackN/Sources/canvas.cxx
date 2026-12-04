@@ -637,6 +637,9 @@ void QMainCanvas::clearDrawnObjects()
         }
     }
     multiPeakBkgLine = nullptr;
+    multiPeakFullFunc = nullptr;
+    multiPeakBkgFunc = nullptr;
+    multiPeakComponentFuncs.clear();
 }
 
 //==============================================================================
@@ -1275,9 +1278,9 @@ bool QMainCanvas::executeMacroCommand(const QString &token)
     } else if (t == "CG" || t == "CV") {
         fitGauss();
     } else if (t == "AG") {
-        autoFit(0, 0);
+        autoFit(static_cast<int>(mousePilgrimX), static_cast<int>(mousePilgrimY));
     } else if (t == "AJ") {
-        autoIntegrationAtCursor(0, 0);
+        autoIntegrationAtCursor(static_cast<int>(mousePilgrimX), static_cast<int>(mousePilgrimY));
     } else if (t == "Q") {
         showMatrixProjection();
     } else if (t == "=") {

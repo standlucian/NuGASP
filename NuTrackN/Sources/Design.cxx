@@ -98,6 +98,8 @@ static QColor s_integralMarkerColor("#ffff00"); // YELLOW (trackn.F:644 CALL SHO
 static QColor s_rangeMarkerColor("#ff00ff");    // MAGENTA(trackn.F:640 CALL SHOWMARKERS(XMREG,NMREG,2,6))
 static QColor s_gaussMarkerColor("#ffff00");    // YELLOW (trackn.F:631 CALL SHOWMARKERS(XMGAU,NMGAU,1,3))
 static QColor s_gateMarkerColor("#ff0000");     // RED    (trackn.F:665 CALL SHOWMARKERS(CGATE,NGATES*2+mod(NGNEXT,2),2,1))
+static QColor s_fitCurveColor("#ff0000");       // RED    (Gaussian fit curve default)
+static QColor s_bkgCurveColor("#0000ff");       // BLUE   (Fitted background baseline default)
 
 void initializeTypography() {
   if (s_typographyInitialized) return;
@@ -144,6 +146,8 @@ void initializeTypography() {
   s_rangeMarkerColor = QColor("#ff00ff");
   s_gaussMarkerColor = QColor("#ffff00");
   s_gateMarkerColor = QColor("#ff0000");
+  s_fitCurveColor = QColor("#ff0000");
+  s_bkgCurveColor = QColor("#0000ff");
 
   loadSettings();
   s_typographyInitialized = true;
@@ -188,6 +192,8 @@ void resetToDefaults() {
   s_rangeMarkerColor = QColor("#ff00ff");
   s_gaussMarkerColor = QColor("#ffff00");
   s_gateMarkerColor = QColor("#ff0000");
+  s_fitCurveColor = QColor("#ff0000");
+  s_bkgCurveColor = QColor("#0000ff");
 
   saveSettings();
 }
@@ -225,6 +231,8 @@ void saveSettings() {
   settings.setValue("Design/RangeMarkerColor", s_rangeMarkerColor.name());
   settings.setValue("Design/GaussMarkerColor", s_gaussMarkerColor.name());
   settings.setValue("Design/GateMarkerColor", s_gateMarkerColor.name());
+  settings.setValue("Design/FitCurveColor", s_fitCurveColor.name());
+  settings.setValue("Design/BackgroundCurveColor", s_bkgCurveColor.name());
   settings.sync();
 }
 
@@ -281,6 +289,8 @@ void loadSettings() {
   if (settings.contains("Design/RangeMarkerColor")) s_rangeMarkerColor = QColor(settings.value("Design/RangeMarkerColor").toString());
   if (settings.contains("Design/GaussMarkerColor")) s_gaussMarkerColor = QColor(settings.value("Design/GaussMarkerColor").toString());
   if (settings.contains("Design/GateMarkerColor")) s_gateMarkerColor = QColor(settings.value("Design/GateMarkerColor").toString());
+  if (settings.contains("Design/FitCurveColor")) s_fitCurveColor = QColor(settings.value("Design/FitCurveColor").toString());
+  if (settings.contains("Design/BackgroundCurveColor")) s_bkgCurveColor = QColor(settings.value("Design/BackgroundCurveColor").toString());
 }
 
 QFont getButtonFont() {
@@ -590,6 +600,12 @@ void setGaussMarkerColor(const QColor &color) { s_gaussMarkerColor = color; save
 QColor getGateMarkerColor() { if (!s_typographyInitialized) initializeTypography(); return s_gateMarkerColor; }
 void setGateMarkerColor(const QColor &color) { s_gateMarkerColor = color; saveSettings(); }
 
+QColor getFitCurveColor() { if (!s_typographyInitialized) initializeTypography(); return s_fitCurveColor; }
+void setFitCurveColor(const QColor &color) { s_fitCurveColor = color; saveSettings(); }
+
+QColor getBackgroundCurveColor() { if (!s_typographyInitialized) initializeTypography(); return s_bkgCurveColor; }
+void setBackgroundCurveColor(const QColor &color) { s_bkgCurveColor = color; saveSettings(); }
+
 void applyGraphTypography() {
   if (gStyle) {
     int rf = getRootGraphFont(2);
@@ -797,6 +813,8 @@ ThemeSettings getCurrentTheme() {
   theme.rangeMarkerColor = s_rangeMarkerColor;
   theme.gaussMarkerColor = s_gaussMarkerColor;
   theme.gateMarkerColor = s_gateMarkerColor;
+  theme.fitCurveColor = s_fitCurveColor;
+  theme.backgroundCurveColor = s_bkgCurveColor;
   return theme;
 }
 
@@ -830,6 +848,8 @@ void setCurrentTheme(const ThemeSettings &theme) {
   s_rangeMarkerColor = theme.rangeMarkerColor;
   s_gaussMarkerColor = theme.gaussMarkerColor;
   s_gateMarkerColor = theme.gateMarkerColor;
+  if (theme.fitCurveColor.isValid()) s_fitCurveColor = theme.fitCurveColor;
+  if (theme.backgroundCurveColor.isValid()) s_bkgCurveColor = theme.backgroundCurveColor;
 
   saveSettings();
 }
@@ -887,6 +907,8 @@ bool exportThemeToFile(const QString &filePath, const ThemeSettings &theme, QStr
   markObj["rangeMarkerColor"] = theme.rangeMarkerColor.name();
   markObj["gaussMarkerColor"] = theme.gaussMarkerColor.name();
   markObj["gateMarkerColor"] = theme.gateMarkerColor.name();
+  markObj["fitCurveColor"] = theme.fitCurveColor.name();
+  markObj["backgroundCurveColor"] = theme.backgroundCurveColor.name();
   colObj["markers"] = markObj;
 
   rootObj["colors"] = colObj;
@@ -994,6 +1016,8 @@ bool importThemeFromFile(const QString &filePath, ThemeSettings &theme, QString 
       if (markObj.contains("rangeMarkerColor")) theme.rangeMarkerColor = QColor(markObj["rangeMarkerColor"].toString());
       if (markObj.contains("gaussMarkerColor")) theme.gaussMarkerColor = QColor(markObj["gaussMarkerColor"].toString());
       if (markObj.contains("gateMarkerColor")) theme.gateMarkerColor = QColor(markObj["gateMarkerColor"].toString());
+      if (markObj.contains("fitCurveColor")) theme.fitCurveColor = QColor(markObj["fitCurveColor"].toString());
+      if (markObj.contains("backgroundCurveColor")) theme.backgroundCurveColor = QColor(markObj["backgroundCurveColor"].toString());
     } else {
       if (colObj.contains("peakMarkerColor")) theme.peakMarkerColor = QColor(colObj["peakMarkerColor"].toString());
       if (colObj.contains("zoomMarkerColor")) theme.zoomMarkerColor = QColor(colObj["zoomMarkerColor"].toString());
@@ -1708,6 +1732,8 @@ private:
   QColor m_origRange;
   QColor m_origGauss;
   QColor m_origGate;
+  QColor m_origFitCurve;
+  QColor m_origBkgCurve;
 
   // Working values
   QFont m_curBtnFont;
@@ -1734,6 +1760,8 @@ private:
   QColor m_curRange;
   QColor m_curGauss;
   QColor m_curGate;
+  QColor m_curFitCurve;
+  QColor m_curBkgCurve;
 
   // UI elements for live updates
   QComboBox *m_presetCombo{nullptr};
@@ -1802,6 +1830,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, QMainCanvas *canvasWidget)
   m_origRange = Design::getRangeMarkerColor();
   m_origGauss = Design::getGaussMarkerColor();
   m_origGate = Design::getGateMarkerColor();
+  m_origFitCurve = Design::getFitCurveColor();
+  m_origBkgCurve = Design::getBackgroundCurveColor();
 
   // Working copies
   m_curBtnFont = m_origBtnFont;
@@ -1832,6 +1862,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, QMainCanvas *canvasWidget)
   m_curRange = m_origRange;
   m_curGauss = m_origGauss;
   m_curGate = m_origGate;
+  m_curFitCurve = m_origFitCurve;
+  m_curBkgCurve = m_origBkgCurve;
 
   setupUI();
   refreshDialogTheme();
@@ -2129,6 +2161,8 @@ void AppearanceDialog::setupUI() {
   addColorRow(gridMarkers, 2, 2, "Gauss Centroid:", &m_curGauss, [this]() { updateCanvasPreview(); });
 
   addColorRow(gridMarkers, 0, 4, "Gate Marker:", &m_curGate, [this]() { updateCanvasPreview(); });
+  addColorRow(gridMarkers, 1, 4, "Fit Curve:", &m_curFitCurve, [this]() { updateCanvasPreview(); });
+  addColorRow(gridMarkers, 2, 4, "Background Curve:", &m_curBkgCurve, [this]() { updateCanvasPreview(); });
   tabCanvasLayout->addWidget(grpMarkers);
 
   // Group 4: Live Canvas Preview
@@ -2239,6 +2273,8 @@ void AppearanceDialog::setupUI() {
       m_curRange = QColor("#ff00ff");    // MAGENTA(trackn.F:640)
       m_curGauss = QColor("#ffff00");    // YELLOW (trackn.F:631)
       m_curGate = QColor("#ff0000");     // RED    (trackn.F:665)
+      m_curFitCurve = QColor("#ff0000"); // RED
+      m_curBkgCurve = QColor("#0000ff"); // BLUE
 
       m_spinBtnSize->setValue(11);
       m_spinDlgSize->setValue(11);
@@ -2285,6 +2321,8 @@ void AppearanceDialog::setupUI() {
       m_curRange = QColor("#fb923c");
       m_curGauss = QColor("#f472b6");
       m_curGate = QColor("#a855f7");
+      m_curFitCurve = QColor("#fb923c");
+      m_curBkgCurve = QColor("#38bdf8");
 
       m_spinBtnSize->setValue(10);
       m_spinDlgSize->setValue(10);
@@ -2331,6 +2369,8 @@ void AppearanceDialog::setupUI() {
       m_curRange = QColor("#ea580c");
       m_curGauss = QColor("#9333ea");
       m_curGate = QColor("#b91c1c");
+      m_curFitCurve = QColor("#dc2626");
+      m_curBkgCurve = QColor("#2563eb");
 
       m_spinBtnSize->setValue(10);
       m_spinDlgSize->setValue(10);
@@ -2388,6 +2428,8 @@ void AppearanceDialog::setupUI() {
     m_curRange = Design::getRangeMarkerColor();
     m_curGauss = Design::getGaussMarkerColor();
     m_curGate = Design::getGateMarkerColor();
+    m_curFitCurve = Design::getFitCurveColor();
+    m_curBkgCurve = Design::getBackgroundCurveColor();
 
     m_spinBtnSize->setValue(m_curBtnFont.pointSize());
     m_spinDlgSize->setValue(m_curDialogFont.pointSize());
@@ -2567,6 +2609,8 @@ void AppearanceDialog::commitChanges() {
   Design::setRangeMarkerColor(m_curRange);
   Design::setGaussMarkerColor(m_curGauss);
   Design::setGateMarkerColor(m_curGate);
+  Design::setFitCurveColor(m_curFitCurve);
+  Design::setBackgroundCurveColor(m_curBkgCurve);
 
   Design::saveSettings();
   Design::applyUITheme(m_canvasWidget);
@@ -2598,6 +2642,8 @@ void AppearanceDialog::revertChanges() {
   Design::setRangeMarkerColor(m_origRange);
   Design::setGaussMarkerColor(m_origGauss);
   Design::setGateMarkerColor(m_origGate);
+  Design::setFitCurveColor(m_origFitCurve);
+  Design::setBackgroundCurveColor(m_origBkgCurve);
 
   Design::saveSettings();
   Design::applyUITheme(m_canvasWidget);
@@ -2647,6 +2693,8 @@ void AppearanceDialog::exportTheme() {
   theme.rangeMarkerColor = m_curRange;
   theme.gaussMarkerColor = m_curGauss;
   theme.gateMarkerColor = m_curGate;
+  theme.fitCurveColor = m_curFitCurve;
+  theme.backgroundCurveColor = m_curBkgCurve;
 
   QString errorMsg;
   if (Design::exportThemeToFile(filePath, theme, &errorMsg)) {
@@ -2711,6 +2759,8 @@ void AppearanceDialog::importTheme() {
   m_curRange = theme.rangeMarkerColor;
   m_curGauss = theme.gaussMarkerColor;
   m_curGate = theme.gateMarkerColor;
+  if (theme.fitCurveColor.isValid()) m_curFitCurve = theme.fitCurveColor;
+  if (theme.backgroundCurveColor.isValid()) m_curBkgCurve = theme.backgroundCurveColor;
 
   // Update controls
   if (m_spinBtnSize) m_spinBtnSize->setValue(m_curBtnFont.pointSize() > 0 ? m_curBtnFont.pointSize() : 11);

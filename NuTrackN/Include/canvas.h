@@ -299,7 +299,7 @@ class QMainCanvas : public QWidget
 
    friend void runAutoFit(QMainCanvas *mainCanvas, int x, int y);
    friend void runMultiPeakFit(QMainCanvas *mainCanvas);
-   friend void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMethod method);
+   friend void fitBackgroundHelper(QMainCanvas *mainCanvas, bool quiet, BackgroundFitMethod method, bool drawLine);
    friend void showFitParametersDialog(QMainCanvas *mainCanvas, const QString &title, const QString &htmlContent, const std::vector<FittedPeakData> &peaks);
    friend void showPeakSearchParamsDialog(QMainCanvas *mainCanvas, double sigma, double threshold, const std::vector<DetectedPeak> &peaks, double xMin, double xMax);
    friend class QRootCanvas;
@@ -591,12 +591,19 @@ protected:
     QTextBrowser *fitParamsBrowser = nullptr;
     QCheckBox *chkUncoupleWidths = nullptr;
     QCheckBox *chkFixBackground = nullptr;
+    QCheckBox *chkUseComptonStep = nullptr;
+    QLabel *lblBkgMethod = nullptr;
     QComboBox *comboBkgMethod = nullptr;
     QDoubleSpinBox *spinBkgSlope = nullptr;
     QDoubleSpinBox *spinBkgIntercept = nullptr;
+    QLabel *lblBkgStep = nullptr;
+    QDoubleSpinBox *spinBkgStep = nullptr;
     QTimer *bkgDebounceTimer = nullptr;
     bool m_uncoupleWidths{false};
     bool m_bkgFixed{false};
+    bool m_autoFitStepOverride{false};
+    bool m_autoFitUseStep{false};
+    bool m_multiPeakUseStep{false};
     BackgroundFitMethod m_bgFitMethod{BackgroundFitMethod::OLS};
     double m_bkgSlopeVal{0.0};
     double m_bkgInterceptVal{0.0};
@@ -604,9 +611,13 @@ protected:
     int m_lastFitType{2}; // 1 = AutoFit, 2 = MultiPeakFit
     int m_lastAutoFitX{0};
     int m_lastAutoFitY{0};
+    int m_lastAutoFitBin{0};
     bool m_isRefitting{false};
     std::size_t m_lastMultiPeakCount{0};
     TLine *multiPeakBkgLine = nullptr;
+    TF1 *multiPeakFullFunc = nullptr;
+    TF1 *multiPeakBkgFunc = nullptr;
+    std::vector<TF1*> multiPeakComponentFuncs;
 
     // Unfocused peak search parameters dialog
     QDialog *peakSearchParamsDialog = nullptr;

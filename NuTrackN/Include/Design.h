@@ -107,6 +107,10 @@ namespace Design {
     void setGaussMarkerColor(const QColor &color);
     QColor getGateMarkerColor();
     void setGateMarkerColor(const QColor &color);
+    QColor getFitCurveColor();
+    void setFitCurveColor(const QColor &color);
+    QColor getBackgroundCurveColor();
+    void setBackgroundCurveColor(const QColor &color);
 
     /**
      * @brief Applies graph typography to CERN ROOT gStyle.
@@ -144,6 +148,8 @@ namespace Design {
         QColor rangeMarkerColor;
         QColor gaussMarkerColor;
         QColor gateMarkerColor;
+        QColor fitCurveColor;
+        QColor backgroundCurveColor;
     };
 
     /**
