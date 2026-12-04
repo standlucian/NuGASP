@@ -118,6 +118,13 @@ void QMainCanvas::searchPeaksWithParams(double sigma, double threshold)
         }
     }
 
+    CommandPrompt::logInfo("PeakSearch",
+        QString("CP search on pad [%1,%2] range [%3, %4] (sigma=%5, thresh=%6): found %7 peak(s).")
+            .arg(SelectedElement_i).arg(SelectedElement_j)
+            .arg(xMin, 0, 'f', 1).arg(xMax, 0, 'f', 1)
+            .arg(sigma, 0, 'f', 2).arg(threshold, 0, 'f', 3)
+            .arg(peaks.size()));
+
     // Always display the unfocused floating parameters dialog docked in the top-right corner
     showPeakSearchParamsDialog(this, sigma, threshold, peaks, xMin, xMax);
 }
@@ -273,8 +280,10 @@ void QMainCanvas::renderPeakSearchLabels(int z, int g)
         if (center < xFirst || center > xLast) continue; // Only render peaks within visible zoom window
 
         double apexY = (k < peakSearchHeights[z][g].size()) ? peakSearchHeights[z][g][k] : 0.0;
-        if (apexY <= 0.0) {
-            apexY = hist->GetBinContent(hist->FindBin(center));
+        const Int_t nBins = hist->GetNbinsX();
+        const Int_t cBin = std::clamp(hist->FindBin(center), 1, nBins);
+        for (Int_t b = std::max(1, cBin - 1); b <= std::min(nBins, cBin + 1); ++b) {
+            apexY = std::max(apexY, static_cast<double>(hist->GetBinContent(b)));
         }
 
         double yTickLow = apexY;

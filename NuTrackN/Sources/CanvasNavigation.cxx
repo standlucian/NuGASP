@@ -982,12 +982,12 @@ void QMainCanvas::goToEnergy()
                                          0, 0, 100000, 2, &ok);
     if (!ok) return;
 
-    int targetBin = 0;
+    int targetBin = 1;
     TracknHistogram *trackHist = dynamic_cast<TracknHistogram*>(hist);
     if (trackHist && trackHist->IsCalibrated()) {
-        targetBin = trackHist->EnergyToChannel(val);
+        targetBin = static_cast<int>(std::round(trackHist->EnergyToChannel(val))) + 1;
     } else {
-        targetBin = static_cast<int>(std::round(val));
+        targetBin = static_cast<int>(std::round(val)) + 1;
     }
     
     // Validate bounds

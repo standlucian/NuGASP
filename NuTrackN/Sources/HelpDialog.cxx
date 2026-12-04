@@ -83,8 +83,8 @@ static const std::vector<ShortcutEntry> s_shortcuts = {
     {"Fitting", "MP", "Show Peaks", "Display all detected peak centroids on screen"},
     {"Fitting", "ZP", "Clear Peaks", "Clear peak buffer and erase peak indicators"},
     {"Fitting", "CG", "Gaussian Fit", "Fit single or multi-Gaussian peak within range markers"},
-    {"Fitting", "CV", "Gauss + Bg Fit", "Fit Gaussian with charge-trapping low-energy tail + Bg"},
-    {"Fitting", "DG", "Define Gauss Params", "Open peak fitting configuration (fixed/free FWHM, tails)"},
+    {"Fitting", "CV", "Gauss + Bg/Step Fit", "Fit single or multi-peak Gaussian + linear or ERFC Compton step background"},
+    {"Fitting", "DG", "Define Width Mode", "Toggle coupled (common sigma) vs. uncoupled (individual sigma) peak widths"},
     {"Fitting", "+ / -", "Add / Remove Peak", "Add or remove peak centroid at marker position in fit group"},
 
     // 7. Matrix

@@ -499,7 +499,7 @@ void findPeakBoundariesWithSmoothing(TH1F *hist, int clickedBin, int &outApex, D
         if (curr >= prev) {
             riseCountLeft++;
             if (riseCountLeft >= 2) {
-                leftValley = b + 1;
+                // leftValley already holds the exact local minimum bin before the 2-bin rise
                 break;
             }
         } else {
@@ -519,7 +519,7 @@ void findPeakBoundariesWithSmoothing(TH1F *hist, int clickedBin, int &outApex, D
         if (curr >= prev) {
             riseCountRight++;
             if (riseCountRight >= 2) {
-                rightValley = b - 1;
+                // rightValley already holds the exact local minimum bin before the 2-bin rise
                 break;
             }
         } else {
@@ -590,8 +590,8 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     Double_t fitMin = 0.0, fitMax = 0.0;
     findPeakBoundariesWithSmoothing(hist, binX, apexBin, fitMin, fitMax);
 
-    const int iFitMin = hist->FindBin(fitMin);
-    const int iFitMax = hist->FindBin(fitMax);
+    const int iFitMin = std::max(1, hist->FindBin(fitMin + 1e-6));
+    const int iFitMax = std::min(hist->GetNbinsX(), hist->FindBin(fitMax - 1e-6));
 
     // Estimate initial background from boundary flanks using robust median sidebands
     const int sbWidth = std::clamp((iFitMax - iFitMin) / 4, 2, 5);
@@ -617,8 +617,6 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         bkgRight = hist->GetBinContent(iFitMax);
     }
 
-    const Double_t xLeft = hist->GetBinCenter(iFitMin);
-    const Double_t xRight = hist->GetBinCenter(iFitMax);
     Double_t apexCounts = hist->GetBinContent(apexBin);
     // Compute true local bin maximum independent of Y-axis SetMaximum() and X-axis zoom
     Double_t windowMax = apexCounts;
@@ -665,10 +663,12 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                              ? (!mainCanvas->m_bkgFixed && mainCanvas->m_autoFitUseStep)
                              : autoUseStep;
     mainCanvas->m_autoFitUseStep = useStep;
+    const Double_t xLeft = hist->GetBinCenter(lValley);
+    const Double_t xRight = hist->GetBinCenter(rValley);
     Double_t bkgSlope = useStep ? 0.0 : ((xRight != xLeft) ? ((bkgRight - bkgLeft) / (xRight - xLeft)) : 0.0);
     Double_t bkg0 = useStep ? bkgRight : (bkgLeft - bkgSlope * xLeft);
 
-    Double_t estBkgAtApex = bkgSlope * gaussianCenter + bkg0 + 0.5 * estStep;
+    Double_t estBkgAtApex = useStep ? (bkg0 + 0.5 * estStep) : (bkgSlope * gaussianCenter + bkg0);
     Double_t gaussianHeight = std::max(1.0, apexCounts - estBkgAtApex);
     Double_t gaussianSigma = estSigma;
     Double_t gaussianFWHM = 0.0;
@@ -995,6 +995,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     Double_t sumRelDiff = 0.0;
     Double_t pearsonChi2 = 0.0;
     Int_t nBinsFit = 0;
+    Int_t nNonZeroBins = 0;
     const Int_t bMin = std::max(1, hist->FindBin(fitMin + 1e-6));
     const Int_t bMax = std::min(hist->GetNbinsX(), hist->FindBin(fitMax - 1e-6));
     for (Int_t b = bMin; b <= bMax; ++b) {
@@ -1002,16 +1003,17 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
         Double_t y = hist->GetBinContent(b);
         Double_t fy = mainCanvas->gaussianWithBackgroundFunction->Eval(x);
         Double_t diff = y - fy;
-        Double_t var = std::max(1.0, y);
+        Double_t var = std::max(1.0, fy);
         pearsonChi2 += (diff * diff) / var;
         sumSqDiff += diff * diff;
         if (y > 0.0) {
             sumRelDiff += std::abs(diff) / y;
+            nNonZeroBins++;
         }
         nBinsFit++;
     }
     Double_t rmsResidual = (nBinsFit > 0) ? std::sqrt(sumSqDiff / nBinsFit) : 0.0;
-    Double_t meanRelResidualPct = (nBinsFit > 0) ? (sumRelDiff / nBinsFit * 100.0) : 0.0;
+    Double_t meanRelResidualPct = (nNonZeroBins > 0) ? (sumRelDiff / nNonZeroBins * 100.0) : 0.0;
 
     // Report table output: if calibrated, show ONLY Energy; if uncalibrated, show ONLY Channels
     QString numberStr = QString::number(1).leftJustified(10, ' ');
@@ -1106,17 +1108,24 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 
     QString redChi2Str = (redChi2 >= 1e4) ? QString::number(redChi2, 'g', 4) : QString::number(redChi2, 'f', 2);
 
+    const Double_t maxPeakAmp = std::max(1.0, gaussianHeight);
+    const Double_t rmsPctOfPeak = (rmsResidual / maxPeakAmp) * 100.0;
+
     const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
     const QString textCol = Design::getDialogTextColor().name();
     const QString accentCol = Design::getDialogAccentColor().name();
-    const QString okCol = isDarkDlg ? "#4ade80" : "#15803d";
+    const QString rmsCol = (rmsPctOfPeak <= 3.0)
+        ? (isDarkDlg ? "#4ade80" : "#15803d")
+        : ((rmsPctOfPeak <= 8.0)
+            ? (isDarkDlg ? "#fbbf24" : "#b45309")
+            : (isDarkDlg ? "#f87171" : "#b91c1c"));
 
     QString autoHtml = QString("<div style='color:%1; font-family: monospace; font-size:11px;'>").arg(textCol);
     autoHtml += "<div style='margin-bottom:2px;'>";
     autoHtml += QString("<span style='color:%1; font-weight:bold;'>&#9654; Fit Quality</span><br>").arg(accentCol);
-    autoHtml += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:%1;'>%2</b><br>").arg(okCol, redChi2Str);
-    autoHtml += QString("&nbsp;&bull; Mean Residual: <b style='color:%1;'>%2%</b> (RMS: %3 cts)<br>")
-                    .arg(accentCol).arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
+    autoHtml += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b>%1</b><br>").arg(redChi2Str);
+    autoHtml += QString("&nbsp;&bull; RMS Residual: <b style='color:%1;'>%2% of peak</b> (%3 cts, Mean Rel: %4%)<br>")
+                    .arg(rmsCol).arg(rmsPctOfPeak, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0).arg(meanRelResidualPct, 0, 'f', 1);
     autoHtml += "</div>";
     autoHtml += "</div>";
 
@@ -1748,6 +1757,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
     Double_t sumRelDiff = 0.0;
     Double_t pearsonChi2 = 0.0;
     Int_t nBinsFit = 0;
+    Int_t nNonZeroBins = 0;
     const Int_t bMin = activeHist->FindBin(r0);
     const Int_t bMax = activeHist->FindBin(r1);
     for (Int_t b = bMin; b <= bMax; ++b) {
@@ -1755,16 +1765,17 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         Double_t y = activeHist->GetBinContent(b);
         Double_t fy = fullFunction->Eval(x);
         Double_t diff = y - fy;
-        Double_t var = std::max(1.0, y);
+        Double_t var = std::max(1.0, fy);
         pearsonChi2 += (diff * diff) / var;
         sumSqDiff += diff * diff;
         if (y > 0.0) {
             sumRelDiff += std::abs(diff) / y;
+            nNonZeroBins++;
         }
         nBinsFit++;
     }
     Double_t rmsResidual = (nBinsFit > 0) ? std::sqrt(sumSqDiff / nBinsFit) : 0.0;
-    Double_t meanRelResidualPct = (nBinsFit > 0) ? (sumRelDiff / nBinsFit * 100.0) : 0.0;
+    Double_t meanRelResidualPct = (nNonZeroBins > 0) ? (sumRelDiff / nNonZeroBins * 100.0) : 0.0;
 
     // Print table header: if calibrated, show ONLY Energy; if uncalibrated, show ONLY Channels
     if (isCalib) {
@@ -1803,17 +1814,28 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     QString redChi2Str = (redChi2 >= 1e4) ? QString::number(redChi2, 'g', 4) : QString::number(redChi2, 'f', 2);
 
+    Double_t maxPeakAmp = 1.0;
+    for (std::size_t i = 0; i < nPeaks; ++i) {
+        const int ampIdx = decoupleWidths ? (2 + 3 * static_cast<int>(i)) : (3 + 2 * static_cast<int>(i));
+        maxPeakAmp = std::max(maxPeakAmp, std::abs(fullFunction->GetParameter(ampIdx)));
+    }
+    const Double_t rmsPctOfPeak = (rmsResidual / maxPeakAmp) * 100.0;
+
     const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
     const QString textCol = Design::getDialogTextColor().name();
     const QString accentCol = Design::getDialogAccentColor().name();
-    const QString okCol = isDarkDlg ? "#4ade80" : "#15803d";
+    const QString rmsCol = (rmsPctOfPeak <= 3.0)
+        ? (isDarkDlg ? "#4ade80" : "#15803d")
+        : ((rmsPctOfPeak <= 8.0)
+            ? (isDarkDlg ? "#fbbf24" : "#b45309")
+            : (isDarkDlg ? "#f87171" : "#b91c1c"));
 
     QString html = QString("<div style='color:%1; font-family: monospace; font-size:11px;'>").arg(textCol);
     html += "<div style='margin-bottom:2px;'>";
     html += QString("<span style='color:%1; font-weight:bold;'>&#9654; Fit Quality</span><br>").arg(accentCol);
-    html += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b style='color:%1;'>%2</b><br>").arg(okCol, redChi2Str);
-    html += QString("&nbsp;&bull; Mean Residual: <b style='color:%1;'>%2%</b> (RMS: %3 cts)<br>")
-                .arg(accentCol).arg(meanRelResidualPct, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0);
+    html += QString("&nbsp;&bull; Reduced &chi;&sup2; (&chi;&sup2;/NDF): <b>%1</b><br>").arg(redChi2Str);
+    html += QString("&nbsp;&bull; RMS Residual: <b style='color:%1;'>%2% of peak</b> (%3 cts, Mean Rel: %4%)<br>")
+                .arg(rmsCol).arg(rmsPctOfPeak, 0, 'f', 1).arg(rmsResidual, 0, 'f', 0).arg(meanRelResidualPct, 0, 'f', 1);
     html += "</div>";
     html += "</div>";
 
@@ -2686,14 +2708,19 @@ std::vector<DetectedPeak> findPeaksWithTSpectrum(
     TracknHistogram *trackHist = dynamic_cast<TracknHistogram*>(hist);
     bool isCalib = (trackHist && trackHist->IsCalibrated());
 
-    // Pair positions and heights to sort by ascending channel
+    // Pair positions and heights to sort by ascending channel.
+    // Note: TSpectrum::GetPositionY() returns the smoothed/deconvolved height, which can sit
+    // well below the raw peak apex on narrow or high-background peaks. Use the true local raw
+    // histogram maximum around each detected centroid so tick marks and labels sit on top.
+    const Int_t nBins = hist->GetNbinsX();
     std::vector<std::pair<double, double>> peakPairs;
     peakPairs.reserve(nFound);
     for (Int_t i = 0; i < nFound; ++i) {
         double ch = xPeaks[i];
+        const Int_t cBin = std::clamp(hist->FindBin(ch), 1, nBins);
         double h = (yPeaks != nullptr) ? yPeaks[i] : 0.0;
-        if (h <= 0.0) {
-            h = hist->GetBinContent(hist->FindBin(ch));
+        for (Int_t b = std::max(1, cBin - 1); b <= std::min(nBins, cBin + 1); ++b) {
+            h = std::max(h, static_cast<double>(hist->GetBinContent(b)));
         }
         peakPairs.emplace_back(ch, h);
     }
@@ -2742,117 +2769,33 @@ void showPeakSearchParamsDialog(
 ) {
     if (!mainCanvas) return;
 
-    QString upArrowPath, downArrowPath;
-    ensureSpinArrowIcons(upArrowPath, downArrowPath);
+    auto applyThemeToPeakSearchDialog = [](QDialog *dlg) {
+        if (!dlg) return;
+        const QFont dlgFont = Design::getDialogFont();
+        dlg->setFont(dlgFont);
+        const QColor bgCol = Design::getDialogBackgroundColor();
+        const QColor txtCol = Design::getDialogTextColor();
+        const QColor accentCol = Design::getDialogAccentColor();
+        const bool isDark = (bgCol.lightness() < 128);
+        const QString borderHex = isDark ? bgCol.lighter(150).name() : bgCol.darker(125).name();
+        const QString inputBgHex = isDark ? bgCol.darker(115).name() : "#ffffff";
+
+        QString style = Design::getDialogStyleSheet();
+        style += QString(
+            "QDialog { border: 1px solid %1; border-radius: 6px; }"
+            "QTextBrowser { background-color: %2; color: %3; border: 1px solid %1; border-radius: 4px; "
+            "               font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace; font-size: 11px; padding: 6px; }"
+            "QGroupBox { color: %4; font-weight: bold; }"
+        ).arg(borderHex, inputBgHex, txtCol.name(), accentCol.name());
+        dlg->setStyleSheet(style);
+    };
 
     if (!mainCanvas->peakSearchParamsDialog) {
         mainCanvas->peakSearchParamsDialog = new QDialog(mainCanvas, Qt::Tool | Qt::WindowStaysOnTopHint);
         mainCanvas->peakSearchParamsDialog->setAttribute(Qt::WA_ShowWithoutActivating, true);
         mainCanvas->peakSearchParamsDialog->setFocusPolicy(Qt::NoFocus);
-        mainCanvas->peakSearchParamsDialog->setStyleSheet(QString(
-            "QDialog, QWidget {"
-            "    background-color: #1e1e24;"
-            "    color: #e0e0e0;"
-            "}"
-            "QDialog {"
-            "    border: 1px solid #4f5b66;"
-            "    border-radius: 6px;"
-            "}"
-            "QTextBrowser {"
-            "    background-color: #181a1f;"
-            "    color: #dcdfe4;"
-            "    border: 1px solid #2c313a;"
-            "    border-radius: 4px;"
-            "    font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace;"
-            "    font-size: 11px;"
-            "    padding: 6px;"
-            "}"
-            "QGroupBox {"
-            "    background-color: transparent;"
-            "    border: 1px solid #3e4451;"
-            "    border-radius: 5px;"
-            "    margin-top: 6px;"
-            "    padding: 8px 8px 8px 8px;"
-            "    font-size: 11px;"
-            "    font-weight: bold;"
-            "    color: #61afef;"
-            "}"
-            "QGroupBox::title {"
-            "    subcontrol-origin: margin;"
-            "    subcontrol-position: top left;"
-            "    left: 8px;"
-            "    padding: 0 4px;"
-            "}"
-            "QDoubleSpinBox {"
-            "    background-color: #14161a;"
-            "    color: #e5c07b;"
-            "    border: 1px solid #4f5b66;"
-            "    border-radius: 4px;"
-            "    padding: 3px 26px 3px 8px;"
-            "    font-family: 'Consolas', 'DejaVu Sans Mono', 'Monaco', monospace;"
-            "    font-size: 12px;"
-            "    font-weight: bold;"
-            "}"
-            "QDoubleSpinBox:hover {"
-            "    border: 1px solid #61afef;"
-            "}"
-            "QDoubleSpinBox:focus {"
-            "    border: 1px solid #61afef;"
-            "    background-color: #181a1f;"
-            "}"
-            "QDoubleSpinBox::up-button {"
-            "    subcontrol-origin: border;"
-            "    subcontrol-position: top right;"
-            "    width: 22px;"
-            "    height: 13px;"
-            "    background-color: #2c313a;"
-            "    border-left: 1px solid #4f5b66;"
-            "    border-bottom: 1px solid #3e4451;"
-            "    border-top-right-radius: 3px;"
-            "}"
-            "QDoubleSpinBox::up-button:hover {"
-            "    background-color: #3e4451;"
-            "}"
-            "QDoubleSpinBox::up-arrow {"
-            "    image: url(%1);"
-            "    width: 9px;"
-            "    height: 6px;"
-            "}"
-            "QDoubleSpinBox::down-button {"
-            "    subcontrol-origin: border;"
-            "    subcontrol-position: bottom right;"
-            "    width: 22px;"
-            "    height: 13px;"
-            "    background-color: #2c313a;"
-            "    border-left: 1px solid #4f5b66;"
-            "    border-bottom-right-radius: 3px;"
-            "}"
-            "QDoubleSpinBox::down-button:hover {"
-            "    background-color: #3e4451;"
-            "}"
-            "QDoubleSpinBox::down-arrow {"
-            "    image: url(%2);"
-            "    width: 9px;"
-            "    height: 6px;"
-            "}"
-            "QLabel {"
-            "    background-color: transparent;"
-            "    color: #abb2bf;"
-            "    font-size: 11px;"
-            "}"
-            "QPushButton {"
-            "    background-color: #2c313a;"
-            "    color: #dcdfe4;"
-            "    border: 1px solid #4f5b66;"
-            "    border-radius: 3px;"
-            "    padding: 4px 10px;"
-            "    font-size: 11px;"
-            "}"
-            "QPushButton:hover {"
-            "    background-color: #3e4451;"
-            "}"
-        ).arg(upArrowPath, downArrowPath));
-        mainCanvas->peakSearchParamsDialog->setWindowTitle("Peak Search (TSpectrum)");
+        applyThemeToPeakSearchDialog(mainCanvas->peakSearchParamsDialog);
+        mainCanvas->peakSearchParamsDialog->setWindowTitle("Peak Search");
         mainCanvas->peakSearchParamsDialog->setFixedWidth(380);
 
         QVBoxLayout *layout = new QVBoxLayout(mainCanvas->peakSearchParamsDialog);
@@ -2867,7 +2810,7 @@ void showPeakSearchParamsDialog(
         paramGrid->setVerticalSpacing(8);
 
         QLabel *lblSigma = new QLabel("Sigma (ch):", grpParams);
-        lblSigma->setStyleSheet("font-weight: bold; color: #abb2bf;");
+        lblSigma->setStyleSheet("font-weight: bold;");
 
         mainCanvas->spinPeakSigma = new QDoubleSpinBox(grpParams);
         mainCanvas->spinPeakSigma->setRange(0.25, 50.0);
@@ -2879,18 +2822,19 @@ void showPeakSearchParamsDialog(
         mainCanvas->spinPeakSigma->setFocusPolicy(Qt::NoFocus);
         mainCanvas->spinPeakSigma->setToolTip("Expected peak standard deviation in channels (10% step = 0.25 ch)");
 
-        QLabel *lblThresh = new QLabel("Threshold:", grpParams);
-        lblThresh->setStyleSheet("font-weight: bold; color: #abb2bf;");
+        QLabel *lblThresh = new QLabel("Threshold (%):", grpParams);
+        lblThresh->setStyleSheet("font-weight: bold;");
 
         mainCanvas->spinPeakThreshold = new QDoubleSpinBox(grpParams);
-        mainCanvas->spinPeakThreshold->setRange(0.001, 0.990);
-        mainCanvas->spinPeakThreshold->setSingleStep(0.005); // 10% of default 0.050
-        mainCanvas->spinPeakThreshold->setDecimals(3);
-        mainCanvas->spinPeakThreshold->setValue(threshold);
+        mainCanvas->spinPeakThreshold->setRange(0.1, 99.0);
+        mainCanvas->spinPeakThreshold->setSingleStep(0.5);
+        mainCanvas->spinPeakThreshold->setDecimals(1);
+        mainCanvas->spinPeakThreshold->setSuffix("%");
+        mainCanvas->spinPeakThreshold->setValue(threshold * 100.0);
         mainCanvas->spinPeakThreshold->setFixedHeight(28);
         mainCanvas->spinPeakThreshold->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
         mainCanvas->spinPeakThreshold->setFocusPolicy(Qt::NoFocus);
-        mainCanvas->spinPeakThreshold->setToolTip("Relative detection threshold (10% step = 0.005)");
+        mainCanvas->spinPeakThreshold->setToolTip("Minimum peak height as a percentage of the tallest peak in the visible window (default: 5.0%)");
 
         paramGrid->addWidget(lblSigma, 0, 0);
         paramGrid->addWidget(mainCanvas->spinPeakSigma, 0, 1);
@@ -2905,7 +2849,7 @@ void showPeakSearchParamsDialog(
             if (mainCanvas->spinPeakSigma && mainCanvas->spinPeakThreshold) {
                 mainCanvas->searchPeaksWithParams(
                     mainCanvas->spinPeakSigma->value(),
-                    mainCanvas->spinPeakThreshold->value()
+                    mainCanvas->spinPeakThreshold->value() / 100.0
                 );
             }
         });
@@ -2955,6 +2899,8 @@ void showPeakSearchParamsDialog(
         layout->addLayout(btnLayout);
     }
 
+    applyThemeToPeakSearchDialog(mainCanvas->peakSearchParamsDialog);
+
     // Update spinboxes without triggering recursive re-search
     if (mainCanvas->spinPeakSigma) {
         mainCanvas->spinPeakSigma->blockSignals(true);
@@ -2963,21 +2909,32 @@ void showPeakSearchParamsDialog(
     }
     if (mainCanvas->spinPeakThreshold) {
         mainCanvas->spinPeakThreshold->blockSignals(true);
-        mainCanvas->spinPeakThreshold->setValue(threshold);
+        mainCanvas->spinPeakThreshold->setValue(threshold * 100.0);
         mainCanvas->spinPeakThreshold->blockSignals(false);
     }
 
-    // Build rich HTML table of detected peaks
+    // Build rich HTML table of detected peaks using active Appearance theme colors
     if (mainCanvas->peakSearchBrowser) {
+        const QColor bgCol = Design::getDialogBackgroundColor();
+        const bool isDark = (bgCol.lightness() < 128);
+        const QString textHex = Design::getDialogTextColor().name();
+        const QString accentHex = Design::getDialogAccentColor().name();
+        const QString okHex = isDark ? "#4ade80" : "#15803d";
+        const QString mutedHex = isDark ? "#9ca3af" : "#6b7280";
+        const QString rowEven = isDark ? bgCol.darker(115).name() : "#ffffff";
+        const QString rowOdd  = isDark ? bgCol.lighter(110).name() : bgCol.darker(104).name();
+        const QString hdrBg   = isDark ? bgCol.lighter(118).name() : bgCol.darker(108).name();
+
         QString html;
-        html += "<div style='font-family:monospace; font-size:11px; margin-bottom:6px;'>";
-        html += QString("Range: <b>[%1, %2]</b> | Found: <b style='color:#98c379;'>%3 peaks</b></div>")
+        html += QString("<div style='color:%1; font-family:monospace; font-size:11px; margin-bottom:6px;'>").arg(textHex);
+        html += QString("Range: <b>[%1, %2]</b> | Found: <b style='color:%3;'>%4 peaks</b></div>")
                     .arg(xMin, 0, 'f', 1)
                     .arg(xMax, 0, 'f', 1)
+                    .arg(okHex)
                     .arg(peaks.size());
 
-        html += "<table width='100%' style='border-collapse:collapse; font-family:monospace; font-size:11px;'>";
-        html += "<tr style='background-color:#21252b; color:#61afef;'>";
+        html += QString("<table width='100%' style='border-collapse:collapse; color:%1; font-family:monospace; font-size:11px;'>").arg(textHex);
+        html += QString("<tr style='background-color:%1; color:%2;'>").arg(hdrBg, accentHex);
         html += "<th style='padding:2px 4px;' align='left'>#</th>";
         html += "<th style='padding:2px 4px;' align='right'>Channel</th>";
         html += "<th style='padding:2px 4px;' align='right'>Energy</th>";
@@ -2986,14 +2943,14 @@ void showPeakSearchParamsDialog(
 
         for (size_t i = 0; i < peaks.size(); ++i) {
             const auto &p = peaks[i];
-            QString bg = (i % 2 == 0) ? "#181a1f" : "#21252b";
+            const QString &bg = (i % 2 == 0) ? rowEven : rowOdd;
             html += QString("<tr style='background-color:%1;'>").arg(bg);
             html += QString("<td style='padding:2px 4px;' align='left'>%1</td>").arg(p.index);
             html += QString("<td style='padding:2px 4px;' align='right'>%1</td>").arg(p.channel, 0, 'f', 1);
             if (p.isCalibrated) {
-                html += QString("<td style='padding:2px 4px; color:#e5c07b;' align='right'>%1</td>").arg(p.energy, 0, 'f', 1);
+                html += QString("<td style='padding:2px 4px; color:%1; font-weight:bold;' align='right'>%2</td>").arg(accentHex).arg(p.energy, 0, 'f', 1);
             } else {
-                html += "<td style='padding:2px 4px; color:#5c6370;' align='right'>-</td>";
+                html += QString("<td style='padding:2px 4px; color:%1;' align='right'>-</td>").arg(mutedHex);
             }
             html += QString("<td style='padding:2px 4px;' align='right'>%1</td>").arg(static_cast<long long>(p.height));
             html += "</tr>";
