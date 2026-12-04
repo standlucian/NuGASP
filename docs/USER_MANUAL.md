@@ -54,10 +54,11 @@
     - [6.6 Goodness of Fit & Residuals Inspection](#66-goodness-of-fit--residuals-inspection)
 - [7. Standard Energy & Efficiency Calibration](#7-standard-energy--efficiency-calibration)
     - [7.1 Calibration Physics Formulation](#71-calibration-physics-formulation)
-    - [7.2 Fast 2-Point Calibration Routine (K)](#72-fast-2-point-calibration-routine-k)
-    - [7.3 Full Polynomial Calibration Dialog (DK)](#73-full-polynomial-calibration-dialog-dk)
-    - [7.4 Automated Standard Radioisotope Calibration (AK)](#74-automated-standard-radioisotope-calibration-ak)
-    - [7.5 Detector Full-Energy Peak Efficiency Calibration (DE)](#75-detector-full-energy-peak-efficiency-calibration-de)
+    - [7.2 Loading from File & Manual Coefficient Entry (`DK`)](#72-loading-from-file--manual-coefficient-entry-dk)
+    - [7.3 Fast 2-Point & Linear Calibration Routines (`K` & `Cal2P`)](#73-fast-2-point--linear-calibration-routines-k--cal2p)
+    - [7.4 Full Polynomial Calibration Dialog (`DK`)](#74-full-polynomial-calibration-dialog-dk)
+    - [7.5 Automated Standard Radioisotope Calibration (`AK`)](#75-automated-standard-radioisotope-calibration-ak)
+    - [7.6 Detector Full-Energy Peak Efficiency Calibration (`DE`)](#76-detector-full-energy-peak-efficiency-calibration-de)
 - [8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)](#8-in-beam-run-by-run-drift-alignment-flagship-workflow)
     - [8.1 Physics of Thermal & Rate Gain Drifts in Long Experiments](#81-physics-of-thermal--rate-gain-drifts-in-long-experiments)
     - [8.2 Sequence Preparation & Anchor Peak Configuration](#82-sequence-preparation--anchor-peak-configuration)
@@ -166,6 +167,7 @@ NuTrackN is an actively maintained open-source environment. While the 2.0 releas
 - **Angular Distributions, Correlations & DCO Fitting**: Directional Correlations from Oriented states (DCO) and angular distribution / correlation fitting for multipole mixing ratio and spin/parity assignments.
 
 #### 3. Advanced Calibrations & Peak Response Modeling *(Medium-Term)*
+- **Advanced Multi-Source Calibration Creation (Energy, Width & Efficiency)**: Unified multi-source calibration workflow that accepts multiple calibration source spectra simultaneously (e.g., $^{152}\text{Eu}$, $^{60}\text{Co}$, $^{133}\text{Ba}$, $^{56}\text{Co}$, $^{137}\text{Cs}$) and jointly extracts, cross-normalizes, and fits energy, FWHM/width, and relative/absolute efficiency curves in one pass—eliminating the current one-source-at-a-time workflow or external concatenation of peak lists.
 - **Multi-Region Calibration Alignment**: Interactive creation, boundary alignment, and production of piecewise multi-region energy calibrations across wide dynamic ranges.
 - **Improved Efficiency Calibration Creation**: Flexible empirical efficiency curve modeling, absorption correction handling, and interactive residual inspection.
 - **Advanced Non-Gaussian Peak Response Functions**: Expanding the fitting engine beyond symmetric Gaussians to incorporate realistic detector physics (low-energy exponential tailing, high-energy neutron damage tailing, skewed Gaussians, and Voigt profiles).
@@ -809,7 +811,7 @@ NuTrackN supports flexible multi-pad canvas grids (up to **`10 × 10`** sub-pads
 ### 4.7 Automated Peak Search & Labeling (`CP`, `MP`, `ZP`)
 For rapid visual identification of all prominent photopeaks in the currently visible spectrum window, NuTrackN integrates CERN ROOT's deconvolution-based peak finder (`TSpectrum::Search`):
 
-- **Run Peak Search (`CP`)**: Scans the currently displayed X-axis range using the active **`Sigma`** (expected peak dispersion in channels, default `2.50`) and **`Threshold (%)`** (minimum peak height as a percentage of the tallest peak in the visible window, default `5.0%`) parameters. NuTrackN draws vertical tick marks directly atop each peak's local maximum along with energy (or channel, if uncalibrated) labels, prints a formatted summary table to the console and disk log, and opens the floating **Peak Search** dialog in the top-right corner of the canvas.
+- **Run Peak Search (`CP`)**: Scans the currently displayed X-axis range using the active **`Sigma`** (expected peak dispersion in channels, default `2.50`) and **`Threshold (%)`** (minimum peak height as a percentage of the tallest peak in the visible window, default `5.0%`) parameters. NuTrackN draws vertical tick marks directly atop each peak's local maximum along with energy (or channel, if uncalibrated) labels, records a summary in the session disk log, and opens the floating **Peak Search** dialog in the top-right corner of the canvas.
 - **Live Tuning**: Adjusting **`Sigma (ch)`** or **`Threshold (%)`** inside the floating dialog automatically re-runs the peak search after a short debounce so you can suppress noise peaks or resolve tighter doublets interactively.
 - **Redraw / Clear (`MP` / `ZP`)**: Press **`MP`** to redraw stored peak ticks and labels after a screen refresh (`=`), or **`ZP`** (or click **Clear (Z+P)**) to erase all peak search annotations on the active pad.
 - **Transfer to Multi-Peak Fitting (`Use for Fit`)**: Clicking **Use for Fit** inside the **Peak Search** dialog copies all detected peak centroids directly into the Gaussian fit seed list (`G` markers), ready for [Section 6.2](#62-manual--multi-peak-fitting-r-g-b--cv--cg).
@@ -821,10 +823,10 @@ For rapid visual identification of all prominent photopeaks in the currently vis
 ### 5.1 Placing Interactive Analysis Markers (`Spacebar`, `B`, `I`, `R`, `G`, `W`)
 All interactive markers are placed at the current mouse cursor channel on the active pad. Marker colors follow the active theme and can be customized via **`MC`** or **`Ctrl+T`**. Completed intervals for **`B`**, **`I`**, **`R`**, and **`W`** use distinct non-masking micro-stipple patterns (`dots`, `\`, `/`, `|`) so overlapping regions (such as background windows inside a fit range) remain simultaneously visible:
 
-- **`Spacebar`**: Place generic **Zoom / Calibration marker**. Used in pairs (or as a single right-hand boundary from the current left screen edge) to zoom with **`E`** ([Section 4.2](#42-horizontal-panning--zooming)), and in pairs for 2-point energy calibration via the **`Cal2P`** toolbar button ([Section 7.2](#72-fast-2-point-calibration-routine-k)).
+- **`Spacebar`**: Place generic **Zoom / Calibration marker**. Used in pairs (or as a single right-hand boundary from the current left screen edge) to zoom with **`E`** ([Section 4.2](#42-horizontal-panning--zooming)), and in pairs for 2-point energy calibration via the **`Cal2P`** toolbar button ([Section 7.3](#73-fast-2-point--linear-calibration-routines-k--cal2p)).
 - **`B`**: Place **Background boundary marker**. Placed in consecutive `[left, right]` pairs; each completed pair shades a micro-stippled background estimation window used by **`CB`**, **`CJ`** ([Section 5.3](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)), and multi-peak Gaussian fits (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)). Cleared with **`ZB`** and redrawn with **`MB`**.
 - **`I`**: Place **Integration ROI boundary marker**. Placed in consecutive `[left, right]` pairs (shading the ROI interval) around photopeaks for gross (**`CI`**) and net background-subtracted (**`CJ`**) peak integration ([Section 5.3](#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog)). Cleared with **`ZI`** and redrawn with **`MI`**.
-- **`R`**: Place **Fitting Range boundary marker**. Up to two `R` markers define and shade the active `[left, right]` fitting window for multi-peak Gaussian deconvolution (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)) or quick 2-peak calibration via the **`K`** shortcut ([Section 7.2](#72-fast-2-point-calibration-routine-k)). Cleared with **`ZR`** and redrawn with **`MR`**.
+- **`R`**: Place **Fitting Range boundary marker**. Up to two `R` markers define and shade the active `[left, right]` fitting window for multi-peak Gaussian deconvolution (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)) or quick 2-peak calibration via the **`K`** shortcut ([Section 7.3](#73-fast-2-point--linear-calibration-routines-k--cal2p)). Cleared with **`ZR`** and redrawn with **`MR`**.
 - **`G` (or `+`)** and **`-`**: Place or remove a **Gaussian Peak Centroid marker**. Pressing **`G`** or **`+`** drops an initial peak centroid seed at the cursor for multi-peak Gaussian fitting (**`CG` / `CV`** in [Chapter 6](#6-advanced-peak-fitting--multiplet-deconvolution)); pressing **`-`** deletes the `G` marker closest to the cursor. All `G` markers are cleared with **`ZG`** and redrawn with **`MG`**.
 - **`W`**: Place **Coincidence Gate window marker**. Placed in `[left, right]` pairs to shade 1D gate intervals for 2D coincidence matrix slicing ([Section 9.3](#93-coincidence-gating-cw--background-subtraction-dw)). Cleared with **`ZW`** and redrawn with **`MW`**.
 
@@ -1042,42 +1044,69 @@ In both **AutoFit Parameters** and **Multi-Peak Fit Parameters**, **$\text{RMS} 
 ## 7. Standard Energy & Efficiency Calibration
 
 ### 7.1 Calibration Physics Formulation
-Spectroscopy channel numbers ($ch$) are mapped to physical gamma-ray energies ($E$, in keV) using a polynomial calibration model:
-$$E(ch) = a_0 + a_1 \cdot ch + a_2 \cdot ch^2$$
+Spectroscopy channel numbers ($ch$) are mapped to physical gamma-ray energies ($E$, in keV) using a polynomial calibration model (up to cubic in **`DK`**, or arbitrary order and piecewise multi-segment definitions in `.mcal` files evaluated via Horner's method):
+$$E(ch) = a_0 + a_1 \cdot ch + a_2 \cdot ch^2 + a_3 \cdot ch^3 + \dots$$
+
 where:
+
 - $a_0$: Electronic zero offset / ADC intercept (in keV).
 - $a_1$: Primary gain / dispersion slope (in keV/channel).
-- $a_2$: Second-order non-linearity parameter (typically $|a_2| < 10^{-6}\text{ keV/ch}^2$).
+- $a_2, a_3, \dots$: Higher-order non-linearity corrections (typically $|a_2| < 10^{-6}\text{ keV/ch}^2$).
 
-The detector energy resolution (Full Width at Half Maximum) is parameterized as a function of energy:
-$$\text{FWHM}^2(E) = w_0 + w_1 \cdot E + w_2 \cdot E^2$$
-accounting for electronic noise ($w_0$), charge collection statistics / Fano factor ($w_1$), and incomplete charge collection ($w_2$).
+Inverse lookup ($E \to ch$, used for **`P`**, locked centroids, and coincidence gates) uses the numerically stable Citardauq quadratic formula for single-segment quadratics and Newton–Raphson iteration for piecewise / higher-order `.mcal` segments.
 
-### 7.2 Fast 2-Point Calibration Routine (`K`)
-For quick experimental checks during setup:
-1. Place markers on two known photopeaks (e.g., the 511.0 keV positron annihilation line and 1274.5 keV $^{22}\text{Na}$ line).
-2. Press **`K`** and enter the two literature energies when prompted.
-3. NuTrackN calculates $a_0$ and $a_1$ instantaneously and updates the canvas axis readout to keV.
+Calibrated peak widths (Full Width at Half Maximum in keV) are converted directly from channel dispersion at each peak centroid $x_0$ following the XTrackN convention:
+$$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\left(x_0 - \frac{\text{FWHM}_{ch}}{2}\right)\right|$$
 
-### 7.3 Full Polynomial Calibration Dialog (`DK`)
-Press **`DK`** to open the interactive Polynomial Calibration Manager:
-1. Add calibration points $(ch_i, E_{lit, i})$ manually or by clicking peaks.
-2. Select polynomial degree (Linear: 1, Quadratic: 2).
-3. Click **Fit** to perform weighted least-squares regression:
-   $$\chi^2 = \sum_{i=1}^M \left( \frac{E_{lit, i} - (a_0 + a_1 ch_i + a_2 ch_i^2)}{\sigma(E_i)} \right)^2$$
-4. Review the parameter correlation matrix and fit residuals $\Delta E_i = E_{lit, i} - E_{calc, i}$.
-5. Click **Save Calibration** to export to an ASCII `.mcal` file.
+### 7.2 Loading from File & Manual Coefficient Entry (`DK`)
+If you already have calibration parameters from an earlier experiment or external analysis, press **`DK`** (or click **`Calib`** on the toolbar) to open the **Energy Calibration Manager** and apply them directly without re-fitting peaks:
 
-### 7.4 Automated Standard Radioisotope Calibration (`AK`)
-Press **`AK`** to open the Automated Calibration Engine:
-1. Select the calibration standard source from the catalog:
-   - **$^{60}\text{Co}$**: 1173.228 keV, 1332.492 keV
-   - **$^{137}\text{Cs}$**: 661.657 keV
-   - **$^{133}\text{Ba}$**: 81.0, 276.4, 302.9, 356.0, 383.8 keV
-   - **$^{152}\text{Eu}$**: Multi-line standard (121.8 through 1408.0 keV)
-2. NuTrackN executes an automated peak hunt, identifies characteristic energy spacing ratios, associates peaks with literature lines, and fits the calibration polynomial automatically.
+- **Load from File (`File Calibration (.mcal / .cal)` Tab)**:
+    - Click **`Browse...`** to load either a **GASP multi-detector `.mcal` file** (supporting per-detector piecewise polynomial segments) or a **simple `.cal` / `.dat` / `.txt` coefficient table**.
+    - Inspect the parsed detector list and per-segment polynomial coefficients (`Segment`, `Channel Limit`, `Order`, `A0`–`A3`), then apply the selected detector's calibration to the active pad—or match and apply across all pads in a multi-pad grid.
+    - Use **`Save...`** at any time to export the current calibration back to `.mcal` or `.cal`.
+- **Manual Entry (`Manual Polynomial` Tab)**:
+    - Type polynomial coefficients **`A(0)`** (Offset, keV), **`A(1)`** (Slope, keV/ch), **`A(2)`** (Quadratic, keV/ch²), and **`A(3)`** (Cubic, keV/ch³) directly by hand.
+    - Verify your values before applying using the built-in **Interactive Calibration Tester** (`Test Channel` → live `Calculated Energy` readout in keV).
 
-### 7.5 Detector Full-Energy Peak Efficiency Calibration (`DE`)
+![Energy Calibration Manager (EnCal)](images/Energy%20Calibration%20Manager.png)
+
+### 7.3 Fast 2-Point & Linear Calibration Routines (`K` & `Cal2P`)
+NuTrackN provides two quick first-order ($E(ch) = a_0 + a_1 \cdot ch$) calibration shortcuts during setup:
+
+- **Keyboard Shortcut (`K`) — Instant 2-Peak Snap**:
+    1. Drop two **`R`** markers near two known photopeaks (e.g., $^{60}\text{Co}$ `1173.228 keV` and `1332.492 keV`, or $^{22}\text{Na}$ `511.0 keV` and `1274.5 keV`).
+    2. Press **`K`**. NuTrackN automatically snaps each marker to the true local peak apex within $\pm 15$ channels and prompts for the two literature energies.
+    3. $a_0$ and $a_1$ are computed and applied immediately, refreshing peak labels and the top status bar to keV.
+- **Toolbar Button (`Cal2P`) — $N$-Point Linear Regression**:
+    1. Fit two or more peaks with **`AG`** / **`Ctrl+Click`** or **`CV`** (or place `Spacebar` markers on peak apexes).
+    2. Click **`Cal2P`** on the toolbar to open the **Energy Calibration (1st Order)** dialog. Choose how many recent peaks $N \ge 2$ to include (channel centroids are pre-filled automatically and previously entered energies are remembered across calibrations).
+    3. Click **`OK`** to perform an ordinary least-squares linear fit across all $N$ points and apply it to the active spectrum.
+
+### 7.4 Full Polynomial Calibration Dialog (`DK`)
+Press **`DK`** (or click **`Calib`** on the toolbar) and select the **`Reference Fit (2P / N-Points)`** tab to fit a multi-point polynomial energy calibration:
+
+1. Choose the **Number of Reference Points** ($N \ge 2$; channels are pre-populated from recent fitted peaks or `Spacebar` markers when available, and any row can be edited or added manually) and enter the corresponding literature energies $E_{\text{lit}, i}$.
+2. Select the **Polynomial Order**: **Linear (1st)** ($N \ge 2$), **Quadratic (2nd)** ($N \ge 3$), or **Cubic (3rd)** ($N \ge 4$).
+3. Click **`Calculate Polynomial Fit`** to solve the least-squares polynomial regression (using centered/scaled coordinates for numerical stability):
+
+    $$S = \sum_{i=1}^N \left( E_{\text{lit}, i} - \sum_{k=0}^{d} a_k ch_i^k \right)^2$$
+
+4. Inspect the fitted coefficients ($A(0) \dots A(d)$), per-point residuals $\Delta E_i = E_{\text{lit}, i} - E_{\text{calc}, i}$ displayed beside each row, and overall RMS residual (in keV).
+5. Click **`✓ Apply to Active Spectrum`** (or **`Apply to All Open Spectra`**) to activate the calibration, and **`Save...`** to export to `.mcal` or `.cal`.
+
+### 7.5 Automated Standard Radioisotope Calibration (`AK`)
+Press **`AK`** to open the **Automatic Energy Calibration (`AK`)** dialog:
+
+1. Choose your reference energies from:
+    - **Standard Source Catalog**: Built-in multi-line reference tables for **$^{60}\text{Co}$** (`1173.228, 1332.492 keV`), **$^{152}\text{Eu}$** (`121.8–1408.0 keV`), **$^{133}\text{Ba}$** (`53.2–383.9 keV`), **$^{88}\text{Y}$**, **$^{22}\text{Na}$**, **$^{56}\text{Co}$** (`846.8–3547.9 keV`), **$^{57}\text{Co}$**, **$^{134}\text{Cs}$**, **$^{226}\text{Ra}$**, and **$^{241}\text{Am}$**.
+    - **Manual Energies**: Enter any comma- or space-separated list of $\ge 2$ literature energies in keV.
+    - **From File**: Load a plain-text energy list (`.txt`, `.dat`, `.ener`; one energy per line, `#` comments ignored).
+2. Configure the **Calibration Gain Window & Search Limits**: **`Min/Max Slope (keV/ch)`**, **`Max |Offset| (keV)`**, **`Peak Sigma (ch)`**, and **`Peak Threshold (%)`** (default `5.0%`).
+3. Click **`Search & Match Peaks`**: NuTrackN runs `TSpectrum` peak detection over the full spectrum, performs 1-to-1 combinatorial pattern matching (breaking ties by peak intensity and RMS channel residual), fits the linear calibration over all matched lines, and previews every matched peak and energy residual in the table.
+4. Click **`Apply Calibration`** to bind the calibration to the active spectrum and log the result.
+
+### 7.6 Detector Full-Energy Peak Efficiency Calibration (`DE`)
 The absolute full-energy peak efficiency at energy $E_γ$ is determined from standard calibrated radioactive sources:
 $$\epsilon(E_γ) = \frac{N_{net}(E_γ)}{A_{act} \cdot I_γ \cdot t_{live}}$$
 where:

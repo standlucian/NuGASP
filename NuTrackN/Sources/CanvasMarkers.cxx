@@ -1286,9 +1286,9 @@ void QMainCanvas::quickEnergyCalibration()
     std::vector<double> sortedMarkers = range_markers;
     std::sort(sortedMarkers.begin(), sortedMarkers.end());
     
-    // We only use the first two range markers.
-    int bin1 = sortedMarkers[0];
-    int bin2 = sortedMarkers[1];
+    // We only use the first two range markers (convert 0-based channel to 1-based ROOT bin).
+    int bin1 = static_cast<int>(std::round(sortedMarkers[0])) + 1;
+    int bin2 = static_cast<int>(std::round(sortedMarkers[1])) + 1;
 
     TracknHistogram *hist = dynamic_cast<TracknHistogram*>(HijF[SelectedElement_i][SelectedElement_j]);
     if (!hist) return;
@@ -1297,10 +1297,10 @@ void QMainCanvas::quickEnergyCalibration()
     int searchWindow = 15;
     
     auto findLocalMax = [&](int startBin) -> int {
-        int bestBin = startBin;
+        int bestBin = std::clamp(startBin, 1, hist->GetNbinsX());
         double maxVal = -1e9;
-        int minSearch = std::max(1, startBin - searchWindow);
-        int maxSearch = std::min(hist->GetNbinsX(), startBin + searchWindow);
+        int minSearch = std::max(1, bestBin - searchWindow);
+        int maxSearch = std::min(hist->GetNbinsX(), bestBin + searchWindow);
         for (int b = minSearch; b <= maxSearch; ++b) {
             double val = hist->GetBinContent(b);
             if (val > maxVal) {
@@ -1326,12 +1326,12 @@ void QMainCanvas::quickEnergyCalibration()
     bool ok1, ok2;
     double e1 = QInputDialog::getDouble(this, "Quick Calibration",
                                         QString("Energy for peak at channel %1:").arg(ch1),
-                                        1173.238, 0, 100000, 3, &ok1);
+                                        1173.228, 0, 100000, 3, &ok1);
     if (!ok1) return;
 
     double e2 = QInputDialog::getDouble(this, "Quick Calibration",
                                         QString("Energy for peak at channel %1:").arg(ch2),
-                                        1332.513, 0, 100000, 3, &ok2);
+                                        1332.492, 0, 100000, 3, &ok2);
     if (!ok2) return;
 
     if (e1 == e2) {
@@ -1344,10 +1344,16 @@ void QMainCanvas::quickEnergyCalibration()
 
     if (hist) {
         hist->SetCalibration(intercept, slope, 0.0);
-        CommandPrompt::getInstance()->appendPlainText(
-            QString("Calibration applied: A(0)=%1, A(1)=%2\n").arg(intercept).arg(slope)
-        );
+        const QString msg = QString("Quick calibration (K) applied: A(0)=%1, A(1)=%2").arg(intercept, 0, 'f', 4).arg(slope, 0, 'f', 6);
+        CommandPrompt::logInfo("Calibration", msg);
         clearTheScreen();
+        renderPeakLabels(SelectedElement_i, SelectedElement_j);
+        renderPeakSearchLabels(SelectedElement_i, SelectedElement_j);
+        updateAxisStatusLabels();
+        if (canvas && canvas->getCanvas()) {
+            canvas->getCanvas()->Modified();
+            canvas->getCanvas()->Update();
+        }
     }
 }
 

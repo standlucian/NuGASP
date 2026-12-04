@@ -197,12 +197,16 @@ Double_t TracknHistogram::EnergyToChannel(Double_t energy) const {
     return ch;
   }
 
-  // Fallback for simple quadratic
-  if (std::abs(fCalibA2) > 1e-12) {
+  // Fallback for simple quadratic (numerically stable Citardauq form avoids
+  // catastrophic cancellation when |a2| is tiny, e.g. 1e-10 keV/ch^2)
+  if (std::abs(fCalibA2) > 1e-15) {
     const Double_t c = fCalibA0 - energy;
     const Double_t disc = fCalibA1 * fCalibA1 - 4.0 * fCalibA2 * c;
     if (disc >= 0.0) {
-      return (-fCalibA1 + std::sqrt(disc)) / (2.0 * fCalibA2);
+      const Double_t denom = fCalibA1 + std::copysign(std::sqrt(disc), fCalibA1);
+      if (std::abs(denom) > 1e-12) {
+        return (-2.0 * c) / denom;
+      }
     }
   }
   if (std::abs(fCalibA1) > 1e-12) {

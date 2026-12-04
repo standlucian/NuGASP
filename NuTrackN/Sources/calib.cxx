@@ -132,28 +132,34 @@ bool ParseCalibrationFile(const QString &filePath,
     }
 
     // Format 2: Simple multi-detector table: "detId a0 a1 [a2] [a3]..."
-    bool isTable = true;
+    // Require >= 2 rows and non-negative integer detId in column 0 so single-detector
+    // 1-line polynomial files ("a0 a1 [a2] [a3]") fall through cleanly to Format 3.
+    bool isTable = (lines.size() >= 2);
     std::vector<CalibDetector> tableDets;
-    for (const auto &ln : lines) {
-        std::istringstream iss(ln);
-        std::vector<double> tokens;
-        double val;
-        while (iss >> val) tokens.push_back(val);
-        if (tokens.size() >= 3) {
-            CalibDetector det;
-            det.group = 1;
-            det.detectorId = static_cast<int>(tokens[0]);
-            det.numSegments = 1;
-            CalibSegment seg;
-            seg.maxChannel = 1e9;
-            for (size_t i = 1; i < tokens.size(); ++i) {
-                seg.coeffs.push_back(tokens[i]);
+    if (isTable) {
+        for (const auto &ln : lines) {
+            std::istringstream iss(ln);
+            std::vector<double> tokens;
+            double val;
+            while (iss >> val) tokens.push_back(val);
+            const bool validDetId = (!tokens.empty() && tokens[0] >= 0.0 &&
+                                     std::abs(tokens[0] - std::round(tokens[0])) < 1e-6);
+            if (tokens.size() >= 3 && validDetId) {
+                CalibDetector det;
+                det.group = 1;
+                det.detectorId = static_cast<int>(std::round(tokens[0]));
+                det.numSegments = 1;
+                CalibSegment seg;
+                seg.maxChannel = 1e9;
+                for (size_t i = 1; i < tokens.size(); ++i) {
+                    seg.coeffs.push_back(tokens[i]);
+                }
+                det.segments.push_back(seg);
+                tableDets.push_back(det);
+            } else {
+                isTable = false;
+                break;
             }
-            det.segments.push_back(seg);
-            tableDets.push_back(det);
-        } else {
-            isTable = false;
-            break;
         }
     }
 
@@ -661,6 +667,9 @@ void runTwoPointCalibrationDialog(QWidget *parent,
                 const double slope = Sxy / Sxx;
                 const double intercept = meanY - slope * meanX;
                 activeHistogram->SetCalibration(intercept, slope, 0.0);
+                CommandPrompt::logDebug("Calibration",
+                    QString("Cal2P (%1 pts) applied: A(0)=%2, A(1)=%3.")
+                        .arg(channels.size()).arg(intercept, 0, 'f', 4).arg(slope, 0, 'f', 6));
             }
         }
     }
@@ -714,12 +723,20 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     headerRow1->addWidget(lblTarget);
     headerRow1->addStretch(1);
 
+    const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
+    const QString accentHex = Design::getDialogAccentColor().name();
+    const QString okHex = isDarkDlg ? "#4ade80" : "#15803d";
+    const QString errHex = isDarkDlg ? "#f87171" : "#b91c1c";
+    const QString dangerBg = isDarkDlg ? "#3a2020" : "#fee2e2";
+    const QString dangerHover = isDarkDlg ? "#502525" : "#fecaca";
+    const QString dangerBorder = isDarkDlg ? "#803030" : "#dc2626";
+
     QPushButton *btnDisableCalib = new QPushButton("Disable Calibration", headerBox);
     btnDisableCalib->setFont(calibDlgFont);
-    btnDisableCalib->setStyleSheet(
-        "QPushButton { background-color: #3a2020; color: #f48771; border: 1px solid #803030; border-radius: 4px; padding: 5px 12px; font-weight: bold; }"
-        "QPushButton:hover { background-color: #502525; border-color: #a04040; }"
-    );
+    btnDisableCalib->setStyleSheet(QString(
+        "QPushButton { background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 5px 12px; font-weight: bold; }"
+        "QPushButton:hover { background-color: %4; border-color: %2; }"
+    ).arg(dangerBg, errHex, dangerBorder, dangerHover));
     btnDisableCalib->setToolTip("Removes all calibration parameters and reverts readouts to raw channel numbers.");
     headerRow1->addWidget(btnDisableCalib);
     headerLayout->addLayout(headerRow1);
@@ -735,13 +752,13 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
         if (activeHist->IsCalibrated()) {
             const auto &segs = activeHist->GetCalibrationSegments();
             if (segs.size() > 1) {
-                lblStatus->setText(QString("<b>Status:</b> <span style='color:#4ec9b0; font-weight:bold;'>CALIBRATED</span> &mdash; Piecewise polynomial (%1 segments loaded).")
-                    .arg(segs.size()));
+                lblStatus->setText(QString("<b>Status:</b> <span style='color:%1; font-weight:bold;'>CALIBRATED</span> &mdash; Piecewise polynomial (%2 segments loaded).")
+                    .arg(okHex).arg(segs.size()));
             } else {
-                lblStatus->setText("<b>Status:</b> <span style='color:#4ec9b0; font-weight:bold;'>CALIBRATED</span> &mdash; Single segment: Polynomial");
+                lblStatus->setText(QString("<b>Status:</b> <span style='color:%1; font-weight:bold;'>CALIBRATED</span> &mdash; Single segment: Polynomial").arg(okHex));
             }
         } else {
-            lblStatus->setText("<b>Status:</b> <span style='color:#f48771; font-weight:bold;'>UNCALIBRATED</span> &mdash; Displaying raw spectrum channels.");
+            lblStatus->setText(QString("<b>Status:</b> <span style='color:%1; font-weight:bold;'>UNCALIBRATED</span> &mdash; Displaying raw spectrum channels.").arg(errHex));
         }
     };
     updateStatusLabel();
@@ -753,7 +770,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
         mainCanvas->updateAxisStatusLabels();
         mainCanvas->getRootCanvas()->getCanvas()->Update();
         updateStatusLabel();
-        CommandPrompt::getInstance()->appendPlainText("Calibration disabled for active spectrum.\n");
+        CommandPrompt::logInfo("Calibration", QString("Disabled energy calibration on pad (%1, %2).").arg(sel_i).arg(sel_j));
     });
 
     // --- Tab Widget ---
@@ -780,7 +797,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     tabFileLayout->addLayout(filePickerRow);
 
     QLabel *lblFormatInfo = new QLabel(tabFile);
-    lblFormatInfo->setStyleSheet("color: #4ec9b0; font-style: italic;");
+    lblFormatInfo->setStyleSheet(QString("color: %1; font-style: italic;").arg(okHex));
     tabFileLayout->addWidget(lblFormatInfo);
 
     QHBoxLayout *detPickerRow = new QHBoxLayout();
@@ -792,7 +809,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     tabFileLayout->addLayout(detPickerRow);
 
     QLabel *lblSegmentsTitle = new QLabel("Calibration Segments for Selected Detector:", tabFile);
-    lblSegmentsTitle->setStyleSheet("font-weight: bold; color: #00ffff;");
+    lblSegmentsTitle->setStyleSheet(QString("font-weight: bold; color: %1;").arg(accentHex));
     tabFileLayout->addWidget(lblSegmentsTitle);
 
     QTableWidget *tableSegments = new QTableWidget(tabFile);
@@ -901,7 +918,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     QLabel *lblManualDesc = new QLabel(
         "Direct polynomial calibration equation:<br>"
         "<b>E(ch) = A(0) + A(1)&middot;ch + A(2)&middot;ch&sup2; + A(3)&middot;ch&sup3;</b>", tabManual);
-    lblManualDesc->setStyleSheet("color: #9cdcfe; font-size: 13px;");
+    lblManualDesc->setStyleSheet(QString("color: %1; font-size: 13px;").arg(accentHex));
     tabManualLayout->addWidget(lblManualDesc);
 
     QFormLayout *formManual = new QFormLayout();
@@ -923,21 +940,25 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     QDoubleSpinBox *spinA0 = new QDoubleSpinBox(tabManual);
     spinA0->setRange(-1e7, 1e7);
     spinA0->setDecimals(6);
+    spinA0->setSingleStep(0.1);
     spinA0->setValue(initA0);
 
     QDoubleSpinBox *spinA1 = new QDoubleSpinBox(tabManual);
     spinA1->setRange(-1e7, 1e7);
     spinA1->setDecimals(6);
+    spinA1->setSingleStep(0.001);
     spinA1->setValue(initA1);
 
     QDoubleSpinBox *spinA2 = new QDoubleSpinBox(tabManual);
     spinA2->setRange(-1e7, 1e7);
     spinA2->setDecimals(9);
+    spinA2->setSingleStep(1e-7);
     spinA2->setValue(initA2);
 
     QDoubleSpinBox *spinA3 = new QDoubleSpinBox(tabManual);
     spinA3->setRange(-1e7, 1e7);
     spinA3->setDecimals(12);
+    spinA3->setSingleStep(1e-10);
     spinA3->setValue(initA3);
 
     formManual->addRow("A(0) Offset (keV):", spinA0);
@@ -957,7 +978,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     spinTestCh->setDecimals(1);
 
     QLabel *lblTestResult = new QLabel(boxCalc);
-    lblTestResult->setStyleSheet("color: #4ec9b0; font-weight: bold; font-size: 14px;");
+    lblTestResult->setStyleSheet(QString("color: %1; font-weight: bold; font-size: 14px;").arg(okHex));
 
     auto updateTestCalculation = [&]() {
         const double ch = spinTestCh->value();
@@ -1014,26 +1035,47 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     QHBoxLayout *pointsTopRow = new QHBoxLayout();
     QLabel *lblNumPoints = new QLabel("Number of Reference Points:", tabPoints);
     QSpinBox *spinNumPoints = new QSpinBox(tabPoints);
-    spinNumPoints->setRange(2, std::max(2, availablePoints));
+    spinNumPoints->setRange(2, std::max(20, availablePoints));
     spinNumPoints->setValue(initialN);
     spinNumPoints->setFixedWidth(80);
+
+    QLabel *lblPolyOrder = new QLabel("Polynomial Order:", tabPoints);
+    QComboBox *comboPolyOrder = new QComboBox(tabPoints);
+    comboPolyOrder->addItem("Linear (1st)", 1);
+    comboPolyOrder->addItem("Quadratic (2nd)", 2);
+    comboPolyOrder->addItem("Cubic (3rd)", 3);
+    comboPolyOrder->setCurrentIndex(0);
+
     pointsTopRow->addWidget(lblNumPoints);
     pointsTopRow->addWidget(spinNumPoints);
+    pointsTopRow->addSpacing(16);
+    pointsTopRow->addWidget(lblPolyOrder);
+    pointsTopRow->addWidget(comboPolyOrder);
     pointsTopRow->addStretch(1);
     tabPointsLayout->addLayout(pointsTopRow);
 
-    QWidget *pointsRowsWidget = new QWidget(tabPoints);
+    QScrollArea *pointsScroll = new QScrollArea(tabPoints);
+    pointsScroll->setWidgetResizable(true);
+    pointsScroll->setFrameShape(QFrame::NoFrame);
+    QWidget *pointsRowsWidget = new QWidget(pointsScroll);
     QVBoxLayout *pointsRowsLayout = new QVBoxLayout(pointsRowsWidget);
-    pointsRowsLayout->setContentsMargins(0, 0, 0, 0);
+    pointsRowsLayout->setContentsMargins(0, 0, 4, 0);
     pointsRowsLayout->setSpacing(6);
-    tabPointsLayout->addWidget(pointsRowsWidget);
+    pointsRowsLayout->addStretch(1);
+    pointsScroll->setWidget(pointsRowsWidget);
+    tabPointsLayout->addWidget(pointsScroll, 1);
 
     struct PointRow {
         QWidget *container;
         QLineEdit *chEdit;
         QLineEdit *enEdit;
+        QLabel *resLabel;
+        bool userEditedCh{false};
+        bool userEditedEn{false};
     };
     std::vector<PointRow> pointRows;
+    std::vector<double> regCoeffs = { 0.0, 1.0 };
+    bool regValid = false;
 
     auto updatePointRows = [&](int n) {
         std::vector<Float_t> sorted = refMarkers;
@@ -1051,108 +1093,204 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
 
             QLabel *lbl = new QLabel(QString("Point %1:").arg(idx + 1), w);
             lbl->setFixedWidth(70);
-            lbl->setStyleSheet("color: #00ffff; font-weight: bold;");
+            lbl->setStyleSheet(QString("color: %1; font-weight: bold;").arg(accentHex));
 
             QLabel *lCh = new QLabel("Channel:", w);
             QLineEdit *eCh = new QLineEdit(w);
-            eCh->setFixedWidth(130);
+            eCh->setFixedWidth(120);
 
             QLabel *lEn = new QLabel("Energy (keV):", w);
             QLineEdit *eEn = new QLineEdit(w);
-            eEn->setFixedWidth(150);
+            eEn->setFixedWidth(135);
+
+            QLabel *lRes = new QLabel("", w);
+            lRes->setMinimumWidth(115);
+            lRes->setStyleSheet(QString("color: %1; font-family: monospace;").arg(Design::getDialogTextColor().name()));
+
+            QObject::connect(eCh, &QLineEdit::textEdited, [&pointRows, &regValid, idx]() {
+                if (idx < static_cast<int>(pointRows.size())) pointRows[idx].userEditedCh = true;
+                regValid = false;
+            });
+            QObject::connect(eEn, &QLineEdit::textEdited, [&pointRows, &regValid, idx]() {
+                if (idx < static_cast<int>(pointRows.size())) pointRows[idx].userEditedEn = true;
+                regValid = false;
+            });
 
             h->addWidget(lbl);
             h->addWidget(lCh);
             h->addWidget(eCh);
             h->addWidget(lEn);
             h->addWidget(eEn);
+            h->addWidget(lRes);
             h->addStretch(1);
 
-            pointsRowsLayout->addWidget(w);
-            pointRows.push_back({w, eCh, eEn});
+            pointsRowsLayout->insertWidget(pointsRowsLayout->count() - 1, w);
+            pointRows.push_back({w, eCh, eEn, lRes, false, false});
         }
 
         for (int i = 0; i < static_cast<int>(pointRows.size()); ++i) {
             if (i < n) {
                 pointRows[i].container->show();
-                if (i < static_cast<int>(sorted.size())) {
-                    pointRows[i].chEdit->setText(QString::number(sorted[i], 'f', 2));
+                if (!pointRows[i].userEditedCh) {
+                    if (i < static_cast<int>(sorted.size())) {
+                        pointRows[i].chEdit->setText(QString::number(sorted[i], 'f', 2));
+                    } else {
+                        pointRows[i].chEdit->clear();
+                    }
                 }
-                if (i < static_cast<int>(s_rememberedEnergies.size()) && s_rememberedEnergies[i] > 0.0) {
-                    pointRows[i].enEdit->setText(QString::number(s_rememberedEnergies[i], 'f', 2));
+                if (!pointRows[i].userEditedEn) {
+                    if (i < static_cast<int>(s_rememberedEnergies.size()) && s_rememberedEnergies[i] > 0.0) {
+                        pointRows[i].enEdit->setText(QString::number(s_rememberedEnergies[i], 'f', 2));
+                    } else {
+                        pointRows[i].enEdit->clear();
+                    }
                 }
+                pointRows[i].resLabel->clear();
             } else {
                 pointRows[i].container->hide();
             }
         }
+        regValid = false;
     };
 
     updatePointRows(initialN);
     QObject::connect(spinNumPoints, QOverload<int>::of(&QSpinBox::valueChanged), [&](int v) {
         updatePointRows(v);
     });
+    QObject::connect(comboPolyOrder, QOverload<int>::of(&QComboBox::currentIndexChanged), [&](int) {
+        regValid = false;
+    });
 
     QLabel *lblRegResult = new QLabel(tabPoints);
-    lblRegResult->setStyleSheet("color: #4ec9b0; font-weight: bold; font-size: 13px;");
+    lblRegResult->setWordWrap(true);
+    lblRegResult->setStyleSheet(QString("color: %1; font-weight: bold; font-size: 13px;").arg(okHex));
     tabPointsLayout->addWidget(lblRegResult);
 
-    QPushButton *btnCalcReg = new QPushButton("Calculate Linear Fit", tabPoints);
+    QPushButton *btnCalcReg = new QPushButton("Calculate Polynomial Fit", tabPoints);
     tabPointsLayout->addWidget(btnCalcReg);
-    tabPointsLayout->addStretch(1);
-
-    double regSlope = 1.0, regIntercept = 0.0;
-    bool regValid = false;
 
     auto computeRegression = [&]() -> bool {
         const int n = spinNumPoints->value();
+        const int degree = comboPolyOrder->currentData().toInt();
+        if (n < degree + 1) {
+            lblRegResult->setText(
+                QString("<span style='color:%1;'>Error: Order %2 polynomial requires at least %3 reference points.</span>")
+                    .arg(errHex).arg(degree).arg(degree + 1));
+            return false;
+        }
+
         std::vector<double> chs, ens;
         for (int i = 0; i < n; ++i) {
             bool okC = false, okE = false;
             double c = pointRows[i].chEdit->text().toDouble(&okC);
             double e = pointRows[i].enEdit->text().toDouble(&okE);
             if (!okC || !okE || e <= 0.0) {
-                lblRegResult->setText("<span style='color:#f48771;'>Error: Invalid channel or energy in row " + QString::number(i + 1) + "</span>");
+                lblRegResult->setText(
+                    QString("<span style='color:%1;'>Error: Invalid channel or energy in row %2.</span>")
+                        .arg(errHex).arg(i + 1));
                 return false;
             }
             chs.push_back(c);
             ens.push_back(e);
         }
 
-        double sumX = 0.0, sumY = 0.0;
-        for (int i = 0; i < n; ++i) {
-            sumX += chs[i];
-            sumY += ens[i];
-        }
-        double meanX = sumX / n;
-        double meanY = sumY / n;
-        double Sxx = 0.0, Sxy = 0.0;
-        for (int i = 0; i < n; ++i) {
-            double dx = chs[i] - meanX;
-            double dy = ens[i] - meanY;
-            Sxx += dx * dx;
-            Sxy += dx * dy;
-        }
-        if (std::abs(Sxx) < 1e-9) {
-            lblRegResult->setText("<span style='color:#f48771;'>Error: Channels cannot be identical.</span>");
+        // Center and scale channels u = (ch - meanX) / scaleX for well-conditioned Vandermonde normal equations
+        double meanX = 0.0;
+        for (double c : chs) meanX += c;
+        meanX /= static_cast<double>(n);
+        double scaleX = 0.0;
+        for (double c : chs) scaleX = std::max(scaleX, std::abs(c - meanX));
+        if (scaleX < 1e-9) {
+            lblRegResult->setText(QString("<span style='color:%1;'>Error: Channels cannot be identical.</span>").arg(errHex));
             return false;
         }
-        regSlope = Sxy / Sxx;
-        regIntercept = meanY - regSlope * meanX;
+
+        const int m = degree + 1;
+        std::vector<std::vector<double>> A(m, std::vector<double>(m + 1, 0.0));
+        for (int i = 0; i < n; ++i) {
+            const double u = (chs[i] - meanX) / scaleX;
+            std::vector<double> upow(2 * degree + 1, 1.0);
+            for (int p = 1; p <= 2 * degree; ++p) upow[p] = upow[p - 1] * u;
+            for (int r = 0; r < m; ++r) {
+                for (int c = 0; c < m; ++c) {
+                    A[r][c] += upow[r + c];
+                }
+                A[r][m] += upow[r] * ens[i];
+            }
+        }
+
+        // Gaussian elimination with partial pivoting
+        for (int col = 0; col < m; ++col) {
+            int pivot = col;
+            for (int r = col + 1; r < m; ++r) {
+                if (std::abs(A[r][col]) > std::abs(A[pivot][col])) pivot = r;
+            }
+            if (std::abs(A[pivot][col]) < 1e-14) {
+                lblRegResult->setText(QString("<span style='color:%1;'>Error: Singular matrix (check for duplicate channels).</span>").arg(errHex));
+                return false;
+            }
+            std::swap(A[col], A[pivot]);
+            for (int r = col + 1; r < m; ++r) {
+                const double factor = A[r][col] / A[col][col];
+                for (int c = col; c <= m; ++c) {
+                    A[r][c] -= factor * A[col][c];
+                }
+            }
+        }
+        std::vector<double> b(m, 0.0);
+        for (int r = m - 1; r >= 0; --r) {
+            double sum = A[r][m];
+            for (int c = r + 1; c < m; ++c) sum -= A[r][c] * b[c];
+            b[r] = sum / A[r][r];
+        }
+
+        // Transform centered coefficients b[k] back to raw channel coefficients a[j]
+        static const double binom[4][4] = {
+            {1, 0, 0, 0},
+            {1, 1, 0, 0},
+            {1, 2, 1, 0},
+            {1, 3, 3, 1}
+        };
+        std::vector<double> coeffs(m, 0.0);
+        for (int k = 0; k < m; ++k) {
+            const double invScalePow = std::pow(scaleX, -k);
+            for (int j = 0; j <= k; ++j) {
+                coeffs[j] += b[k] * invScalePow * binom[k][j] * std::pow(-meanX, k - j);
+            }
+        }
+
+        regCoeffs = coeffs;
         regValid = true;
         s_rememberedEnergies = ens;
         s_lastUsedPoints = n;
 
-        lblRegResult->setText(QString("Fit Result: A(0) = %1 keV,  A(1) = %2 keV/ch  (from %3 points)")
-            .arg(regIntercept, 0, 'f', 4).arg(regSlope, 0, 'f', 5).arg(n));
+        // Compute per-point residuals dE = E_lit - E_calc and RMS residual
+        double sumSqRes = 0.0;
+        for (int i = 0; i < n; ++i) {
+            double eCalc = coeffs.back();
+            for (int k = m - 2; k >= 0; --k) eCalc = coeffs[k] + chs[i] * eCalc;
+            const double res = ens[i] - eCalc;
+            sumSqRes += res * res;
+            pointRows[i].resLabel->setText(QString("ΔE: %1%2 keV").arg(res >= 0.0 ? "+" : "").arg(res, 0, 'f', 3));
+        }
+        const double rmsRes = std::sqrt(sumSqRes / static_cast<double>(n));
+
+        QString resText = QString("Fit Result: A(0)=%1, A(1)=%2")
+                              .arg(coeffs[0], 0, 'f', 4)
+                              .arg(coeffs[1], 0, 'f', 6);
+        if (m > 2) resText += QString(", A(2)=%1").arg(coeffs[2], 0, 'g', 4);
+        if (m > 3) resText += QString(", A(3)=%1").arg(coeffs[3], 0, 'g', 4);
+        resText += QString("  |  RMS ΔE = %1 keV (%2 pts)").arg(rmsRes, 0, 'f', 3).arg(n);
+        lblRegResult->setText(resText);
         return true;
     };
 
     QObject::connect(btnCalcReg, &QPushButton::clicked, [&]() {
         if (computeRegression()) {
-            spinA0->setValue(regIntercept);
-            spinA1->setValue(regSlope);
-            spinA2->setValue(0.0);
-            spinA3->setValue(0.0);
+            spinA0->setValue(regCoeffs.size() > 0 ? regCoeffs[0] : 0.0);
+            spinA1->setValue(regCoeffs.size() > 1 ? regCoeffs[1] : 1.0);
+            spinA2->setValue(regCoeffs.size() > 2 ? regCoeffs[2] : 0.0);
+            spinA3->setValue(regCoeffs.size() > 3 ? regCoeffs[3] : 0.0);
         }
     });
 
@@ -1222,18 +1360,26 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             s.maxChannel = 1e9;
             s.coeffs = { spinA0->value(), spinA1->value(), spinA2->value(), spinA3->value() };
             segs.push_back(s);
-        } else if (tabIdx == 2) { // Fit tab
-            if (!regValid) {
-                computeRegression();
-            }
-            if (regValid) {
+        } else if (tabIdx == 2) { // Fit tab (always recompute so row edits are never stale)
+            if (computeRegression() && regValid) {
                 CalibSegment s;
                 s.maxChannel = 1e9;
-                s.coeffs = { regIntercept, regSlope, 0.0 };
+                s.coeffs = regCoeffs;
                 segs.push_back(s);
             }
         }
         return segs;
+    };
+
+    auto formatSegCoeffs = [](const std::vector<CalibSegment> &segs) -> QString {
+        if (segs.empty() || segs[0].coeffs.empty()) return QString();
+        QStringList parts;
+        const auto &c = segs[0].coeffs;
+        for (std::size_t k = 0; k < c.size(); ++k) {
+            if (k >= 2 && std::abs(c[k]) < 1e-18) continue;
+            parts << QString("A(%1)=%2").arg(k).arg(c[k], 0, (k < 2) ? 'f' : 'g', (k == 0) ? 4 : ((k == 1) ? 6 : 4));
+        }
+        return parts.join(", ");
     };
 
     // Connect Apply to Active Spectrum
@@ -1248,10 +1394,11 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
         mainCanvas->getRootCanvas()->getCanvas()->Update();
         updateStatusLabel();
 
-        QString logMsg = QString("Energy Calibration applied to Pad (%1, %2): %3 segments.\n")
-                             .arg(sel_i).arg(sel_j).arg(segs.size());
-        CommandPrompt::getInstance()->appendPlainText(logMsg);
-        std::cout << logMsg.toStdString();
+        const QString coeffStr = formatSegCoeffs(segs);
+        QString logMsg = (segs.size() == 1 && !coeffStr.isEmpty())
+            ? QString("Energy Calibration applied to Pad (%1, %2): %3").arg(sel_i).arg(sel_j).arg(coeffStr)
+            : QString("Energy Calibration applied to Pad (%1, %2): %3 segments (%4)").arg(sel_i).arg(sel_j).arg(segs.size()).arg(coeffStr);
+        CommandPrompt::logInfo("Calibration", logMsg);
     });
 
     // Connect Apply to All Open Spectra
@@ -1280,8 +1427,8 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
                     }
                 }
             }
-            CommandPrompt::getInstance()->appendPlainText(
-                QString("Applied multi-detector calibration to all pads from %1.\n").arg(editFilePath->text()));
+            CommandPrompt::logInfo("Calibration",
+                QString("Applied multi-detector calibration to all pads from %1.").arg(editFilePath->text()));
         } else {
             // Single calibration applied to all pads
             std::vector<CalibSegment> segs = getCurrentTabSegments();
@@ -1294,7 +1441,11 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
                     applySegmentsToPad(z, g, segs);
                 }
             }
-            CommandPrompt::getInstance()->appendPlainText("Applied energy calibration to all open pads.\n");
+            const QString coeffStr = formatSegCoeffs(segs);
+            CommandPrompt::logInfo("Calibration",
+                coeffStr.isEmpty()
+                    ? QString("Applied energy calibration to all open pads.")
+                    : QString("Applied energy calibration to all open pads: %1").arg(coeffStr));
         }
 
         mainCanvas->updateAxisStatusLabels();
@@ -1335,6 +1486,9 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             if (isRemote && !remotePath.isEmpty()) {
                 NuFileDialog::finishRemoteSave(savePath, remotePath, nullptr, &dialog);
             }
+            CommandPrompt::logInfo("Calibration",
+                QString("Saved energy calibration (%1) to %2.")
+                    .arg(isMcal ? "mcal" : "cal", isRemote ? remotePath : savePath));
             QMessageBox::information(&dialog, "Save Calibration", "Calibration successfully saved to:\n" + (isRemote ? remotePath : savePath));
         } else {
             QMessageBox::critical(&dialog, "Save Calibration", "Failed to save calibration file.");

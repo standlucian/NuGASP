@@ -40,17 +40,14 @@ AutoCalibDialog::AutoCalibDialog(QMainCanvas *mainCanvas, QWidget *parent)
 
 void AutoCalibDialog::initIsotopes()
 {
-    // Legacy Xtrackn 11 standard sources from trackn.F:5031 (INPUTRENE)
+    // Standard multi-line calibration sources (legacy Xtrackn catalog; 1-line 137Cs omitted since >=2 lines are required)
     m_isotopes = {
         { "60Co  (1173.2, 1332.5 keV)",
-          { 1173.238, 1332.513 }, { 0.015, 0.018 } },
+          { 1173.228, 1332.492 }, { 0.003, 0.004 } },
 
         { "152Eu (121.8, 244.7, 344.3, 778.9, 964.1, 1112.1, 1408.0 keV)",
           { 121.7817, 244.6975, 344.2785, 411.1165, 443.965, 778.9045, 867.378, 964.079, 1085.869, 1089.737, 1112.076, 1299.142, 1408.013 },
           { 0.0003, 0.0008, 0.0017, 0.008, 0.006, 0.009, 0.030, 0.034, 0.034, 0.034, 0.070, 0.035, 0.035 } },
-
-        { "137Cs (661.66 keV)",
-          { 661.661 }, { 0.003 } },
 
         { "133Ba (53.2, 79.6, 81.0, 160.6, 223.1, 276.4, 302.9, 356.0, 383.9 keV)",
           { 53.156, 79.623, 80.999, 160.609, 223.116, 276.404, 302.858, 356.014, 383.859 },
@@ -164,11 +161,13 @@ void AutoCalibDialog::setupUI()
     m_spinSigma->setRange(0.5, 50.0);
     m_spinSigma->setValue(2.5);
 
-    QLabel *lblThresh = new QLabel(tr("Peak Threshold:"), grpConstraints);
+    QLabel *lblThresh = new QLabel(tr("Peak Threshold (%):"), grpConstraints);
     m_spinThreshold = new QDoubleSpinBox(grpConstraints);
-    m_spinThreshold->setRange(0.001, 0.9);
-    m_spinThreshold->setValue(0.05);
-    m_spinThreshold->setDecimals(3);
+    m_spinThreshold->setRange(0.1, 90.0);
+    m_spinThreshold->setSingleStep(0.5);
+    m_spinThreshold->setValue(5.0);
+    m_spinThreshold->setDecimals(1);
+    m_spinThreshold->setSuffix("%");
 
     constGrid->addWidget(lblMinSlope, 0, 0);
     constGrid->addWidget(m_spinMinSlope, 0, 1);
@@ -308,7 +307,7 @@ void AutoCalibDialog::runSearchAndMatch()
     }
 
     const double sigma     = m_spinSigma->value();
-    const double threshold = m_spinThreshold->value();
+    const double threshold = m_spinThreshold->value() / 100.0;
 
     // 1. Peak search matching Xtrackn peaksearch(0)
     std::vector<DetectedPeak> detected = findPeaksWithTSpectrum(hist, sigma, threshold, false);
@@ -330,10 +329,12 @@ void AutoCalibDialog::runSearchAndMatch()
     const std::size_t nRene  = refEnergies.size();
     const std::size_t nPeaks = detected.size();
 
-    // 2. Combinatorial Point-Matching (matching legacy autoECALIBRATION lines 7791-7826)
+    // 2. Combinatorial Point-Matching with 1-to-1 assignment and height/residual tie-breaking
     int maxFound = 0;
     double bestA0 = 0.0;
     double bestA1 = 1.0;
+    double bestSumHeight = -1.0;
+    double bestRmsCh = 1e18;
 
     std::vector<std::pair<int, int>> bestMatches; // <peakIdx, reneIdx>
 
@@ -350,16 +351,19 @@ void AutoCalibDialog::runSearchAndMatch()
                     const double a0 = refEnergies[i1] - a1 * detected[j1].channel;
                     if (std::abs(a0) > k0Max) continue;
 
-                    // Test all other reference energies under trial calibration (a0, a1)
+                    // Test all reference energies under trial calibration (a0, a1) with 1-to-1 peak matching
                     int nFound = 0;
+                    double sumHeight = 0.0;
+                    double sumSqChErr = 0.0;
+                    std::vector<bool> peakUsed(nPeaks, false);
                     std::vector<std::pair<int, int>> curMatches;
 
                     for (std::size_t r = 0; r < nRene; ++r) {
                         const double expCh = (refEnergies[r] - a0) / a1;
-                        // Find closest detected peak
                         int closestPeak = -1;
                         double minDiff = 1e9;
                         for (std::size_t p = 0; p < nPeaks; ++p) {
+                            if (peakUsed[p]) continue;
                             const double diff = std::abs(detected[p].channel - expCh);
                             if (diff < minDiff) {
                                 minDiff = diff;
@@ -367,17 +371,33 @@ void AutoCalibDialog::runSearchAndMatch()
                             }
                         }
 
-                        // Tolerance: within 3 * sigma
                         if (closestPeak >= 0 && minDiff <= std::max(3.0, sigma * 2.0)) {
+                            peakUsed[closestPeak] = true;
                             nFound++;
+                            sumHeight += detected[closestPeak].height;
+                            sumSqChErr += minDiff * minDiff;
                             curMatches.push_back({ closestPeak, static_cast<int>(r) });
                         }
                     }
 
-                    if (nFound > maxFound) {
+                    if (nFound < 2) continue;
+                    const double rmsCh = std::sqrt(sumSqChErr / static_cast<double>(nFound));
+                    bool isBetter = (nFound > maxFound);
+                    if (!isBetter && nFound == maxFound) {
+                        if (nFound == 2) {
+                            isBetter = (sumHeight > bestSumHeight);
+                        } else {
+                            isBetter = (rmsCh < bestRmsCh - 1e-6) ||
+                                       (std::abs(rmsCh - bestRmsCh) <= 1e-6 && sumHeight > bestSumHeight);
+                        }
+                    }
+
+                    if (isBetter) {
                         maxFound = nFound;
                         bestA0 = a0;
                         bestA1 = a1;
+                        bestSumHeight = sumHeight;
+                        bestRmsCh = rmsCh;
                         bestMatches = curMatches;
                     }
                 }
@@ -413,7 +433,11 @@ void AutoCalibDialog::runSearchAndMatch()
     m_bestA2 = 0.0;
     m_matchedCount = maxFound;
 
-    // 4. Populate preview table
+    // 4. Populate preview table with theme-aware colors
+    const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
+    const QColor matchCol(isDarkDlg ? "#4ade80" : "#15803d");
+    const QColor resCol = Design::getDialogAccentColor();
+
     m_tableMatches->setRowCount(static_cast<int>(detected.size()));
     for (int i = 0; i < static_cast<int>(detected.size()); ++i) {
         m_tableMatches->setItem(i, 0, new QTableWidgetItem(QString("#%1").arg(i + 1)));
@@ -429,11 +453,11 @@ void AutoCalibDialog::runSearchAndMatch()
             const double fitE = bestA0 + bestA1 * detected[i].channel;
             const double res  = fitE - refE;
             QTableWidgetItem *itemE = new QTableWidgetItem(QString::number(refE, 'f', 2));
-            itemE->setForeground(QBrush(QColor("#4ec9b0")));
+            itemE->setForeground(QBrush(matchCol));
             m_tableMatches->setItem(i, 3, itemE);
 
             QTableWidgetItem *itemRes = new QTableWidgetItem(QString("%1%2").arg(res >= 0 ? "+" : "").arg(res, 0, 'f', 2));
-            itemRes->setForeground(QBrush(QColor("#9cdcfe")));
+            itemRes->setForeground(QBrush(resCol));
             m_tableMatches->setItem(i, 4, itemRes);
         } else {
             m_tableMatches->setItem(i, 3, new QTableWidgetItem("-"));
@@ -469,10 +493,10 @@ void AutoCalibDialog::applyCalibration()
         m_mainCanvas->getRootCanvas()->getCanvas()->Update();
     }
 
-    CommandPrompt::getInstance()->appendPlainText(
-        QString("Auto-Calibration applied (AK): E = %1 + %2 * Ch (%3 peaks matched)\n")
-            .arg(m_bestA0, 0, 'f', 2)
-            .arg(m_bestA1, 0, 'f', 4)
+    CommandPrompt::logInfo("Calibration",
+        QString("Auto-Calibration applied (AK): A(0)=%1, A(1)=%2 (%3 peaks matched)")
+            .arg(m_bestA0, 0, 'f', 4)
+            .arg(m_bestA1, 0, 'f', 6)
             .arg(m_matchedCount));
 
     accept();

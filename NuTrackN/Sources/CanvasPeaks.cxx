@@ -78,51 +78,14 @@ void QMainCanvas::searchPeaksWithParams(double sigma, double threshold)
         peakSearchHeights[SelectedElement_i][SelectedElement_j].push_back(p.height);
     }
 
-    // Render GASP-style yellow vertical tick marks and labels
+    // Render peak vertical tick marks and labels on canvas
     renderPeakSearchLabels(SelectedElement_i, SelectedElement_j);
 
-    // Log table to interactive CommandPrompt
-    CommandPrompt *prompt = CommandPrompt::getInstance();
-    if (prompt) {
-        QString header = QString("\n========== PEAK SEARCH (TSpectrum: sigma=%1, thresh=%2) ==========\n"
-                                 "Pad [%3,%4] | Range: [%5, %6] | Found: %7 peak(s)\n")
-                             .arg(sigma, 0, 'f', 2)
-                             .arg(threshold, 0, 'f', 3)
-                             .arg(SelectedElement_i)
-                             .arg(SelectedElement_j)
-                             .arg(xMin, 0, 'f', 1)
-                             .arg(xMax, 0, 'f', 1)
-                             .arg(peaks.size());
-        prompt->appendPlainText(header);
-
-        if (!peaks.empty()) {
-            prompt->appendPlainText("  #       Channel     Energy (keV)          Counts\n");
-            prompt->appendPlainText("--------------------------------------------------\n");
-            for (const auto &p : peaks) {
-                QString row;
-                if (p.isCalibrated) {
-                    row = QString(" %1%2%3%4\n")
-                              .arg(p.index, 3)
-                              .arg(p.channel, 14, 'f', 1)
-                              .arg(p.energy, 17, 'f', 2)
-                              .arg(static_cast<long long>(p.height), 16);
-                } else {
-                    row = QString(" %1%2                -%3\n")
-                              .arg(p.index, 3)
-                              .arg(p.channel, 14, 'f', 1)
-                              .arg(static_cast<long long>(p.height), 16);
-                }
-                prompt->appendPlainText(row);
-            }
-            prompt->appendPlainText("--------------------------------------------------\n\n");
-        }
-    }
-
-    CommandPrompt::logInfo("PeakSearch",
-        QString("CP search on pad [%1,%2] range [%3, %4] (sigma=%5, thresh=%6): found %7 peak(s).")
+    CommandPrompt::logDebug("PeakSearch",
+        QString("CP search on pad [%1,%2] range [%3, %4] (sigma=%5, thresh=%6%): found %7 peak(s).")
             .arg(SelectedElement_i).arg(SelectedElement_j)
             .arg(xMin, 0, 'f', 1).arg(xMax, 0, 'f', 1)
-            .arg(sigma, 0, 'f', 2).arg(threshold, 0, 'f', 3)
+            .arg(sigma, 0, 'f', 2).arg(threshold * 100.0, 0, 'f', 1)
             .arg(peaks.size()));
 
     // Always display the unfocused floating parameters dialog docked in the top-right corner

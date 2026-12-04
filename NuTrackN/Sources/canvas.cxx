@@ -2181,10 +2181,16 @@ void QMainCanvas::Cal2pMain() {
         this, puncte_calib2p,
         dynamic_cast<TracknHistogram*>(HijF[SelectedElement_i][SelectedElement_j]));
 
-    // Refresh peak centroid text labels on the active histogram if calibrated
+    // Refresh peak labels, CP search labels, axis status bar, and canvas after calibration
     TracknHistogram *trackHist = dynamic_cast<TracknHistogram*>(HijF[SelectedElement_i][SelectedElement_j]);
-    if (trackHist && trackHist->IsCalibrated() && !gaussCenters[SelectedElement_i][SelectedElement_j].empty()) {
+    if (trackHist && trackHist->IsCalibrated()) {
         renderPeakLabels(SelectedElement_i, SelectedElement_j);
+        renderPeakSearchLabels(SelectedElement_i, SelectedElement_j);
+        updateAxisStatusLabels();
+        if (canvas && canvas->getCanvas()) {
+            canvas->getCanvas()->Modified();
+            canvas->getCanvas()->Update();
+        }
     }
 
     if (canvas) {

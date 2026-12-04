@@ -1058,7 +1058,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(25) << gaussianIntegralStr.toStdString()
                   << std::setw(15) << fwhmStr.toStdString() << std::endl;
 
-        CommandPrompt::logInfo("AutoFit",
+        CommandPrompt::logDebug("AutoFit",
             QString("AG fit: Energy=%1 keV, Area=%2, FWHM=%3 keV (step=%4)")
                 .arg(energyStr, gaussianIntegralStr, fwhmStr)
                 .arg(useStep ? QString::number(bkgStep, 'f', 2) : QString("off")));
@@ -1094,7 +1094,7 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
                   << std::setw(25) << gaussianIntegralStr.toStdString()
                   << std::setw(15) << fwhmStr.toStdString() << std::endl;
 
-        CommandPrompt::logInfo("AutoFit",
+        CommandPrompt::logDebug("AutoFit",
             QString("AG fit: Channel=%1, Area=%2, FWHM=%3 ch (step=%4)")
                 .arg(centerStr, gaussianIntegralStr, fwhmStr)
                 .arg(useStep ? QString::number(bkgStep, 'f', 2) : QString("off")));
@@ -1942,7 +1942,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
                       << std::setw(25) << areaStr.toStdString()
                       << std::setw(15) << fwhmStr.toStdString() << std::endl;
 
-            CommandPrompt::logInfo("MultiFit",
+            CommandPrompt::logDebug("MultiFit",
                 QString("CV Peak #%1: Energy=%2 keV, Area=%3, FWHM=%4 keV (step=%5)")
                     .arg(i + 1).arg(energyStr, areaStr, fwhmStr)
                     .arg(useStep ? QString::number(mainCanvas->m_bkgStepVal, 'f', 2) : QString("off")));
@@ -1963,7 +1963,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
                       << std::setw(25) << areaStr.toStdString()
                       << std::setw(15) << fwhmStr.toStdString() << std::endl;
 
-            CommandPrompt::logInfo("MultiFit",
+            CommandPrompt::logDebug("MultiFit",
                 QString("CV Peak #%1: Channel=%2, Area=%3, FWHM=%4 ch (step=%5)")
                     .arg(i + 1).arg(centerWithErrStr, areaStr, fwhmStr)
                     .arg(useStep ? QString::number(mainCanvas->m_bkgStepVal, 'f', 2) : QString("off")));
