@@ -1950,7 +1950,7 @@ void AppearanceDialog::setupUI() {
   QWidget *tabBtn = new QWidget();
   QVBoxLayout *tabBtnLayout = new QVBoxLayout(tabBtn);
 
-  QGroupBox *grpBtnFont = new QGroupBox("Category 1 Typography (Buttons & Console)", tabBtn);
+  QGroupBox *grpBtnFont = new QGroupBox("Category 1 Typography (Buttons && Console)", tabBtn);
   QGridLayout *gridBtnFont = new QGridLayout(grpBtnFont);
   m_lblBtnFontDesc = new QLabel(tabBtn);
   QPushButton *btnChooseBtnFont = new QPushButton("Choose Font...", tabBtn);
@@ -2000,7 +2000,7 @@ void AppearanceDialog::setupUI() {
   QWidget *tabDlg = new QWidget();
   QVBoxLayout *tabDlgLayout = new QVBoxLayout(tabDlg);
 
-  QGroupBox *grpDlgFont = new QGroupBox("Category 2 Typography (All Parameter & Analysis Dialogs)", tabDlg);
+  QGroupBox *grpDlgFont = new QGroupBox("Category 2 Typography (All Parameter && Analysis Dialogs)", tabDlg);
   QGridLayout *gridDlgFont = new QGridLayout(grpDlgFont);
   m_lblDlgFontDesc = new QLabel(tabDlg);
   QPushButton *btnChooseDlgFont = new QPushButton("Choose Font...", tabDlg);

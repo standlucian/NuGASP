@@ -11,6 +11,7 @@
 #include "DisplayParamsDialog.h"
 #include "EfficiencyDialog.h"
 #include "AutoCalibDialog.h"
+#include "CalibSources.h"
 #include "RunByRunManager.h"
 #include "MacroDialog.h"
 #include "IntegralDialog.h"
@@ -214,7 +215,7 @@ QMainCanvas::QMainCanvas(QWidget *parent)
     btnDT = makeButton("DT", topContainer, true);
     btnDT->setFixedWidth(93);
     btnDT->setFixedHeight(36);
-    btnDT->setToolTip(tr("AutoTrace / TrackFit automated recalibration (*T / DT) [Shortcut: D+T]\nClick: Define/interactive dialog\nCtrl+Click: Direct AutoTrace fit (*T)"));
+    btnDT->setToolTip(tr("AutoTrace / TrackFit automated recalibration (*T / DT) [Shortcut: D+T]\nClick: Define/interactive dialog\nCtrl+Click: AT, automatic AK + DT recalibration with no dialogs"));
     btnDT->installEventFilter(this);
     leftBar->addWidget(btnDT);
     connect(btnDT, &QPushButton::clicked, this, &QMainCanvas::openTrackFitDialog);
@@ -530,7 +531,7 @@ QMainCanvas::QMainCanvas(QWidget *parent)
     connect(canvas, &QRootCanvas::requestShowPeakMarkers, this, &QMainCanvas::showPeakMarkers);
     connect(canvas, &QRootCanvas::requestEnCalDialog, this, &QMainCanvas::openEnCalDialog);
     connect(canvas, &QRootCanvas::requestTrackFitDialog, this, &QMainCanvas::openTrackFitDialog);
-    connect(canvas, &QRootCanvas::requestCTCalibration, this, &QMainCanvas::openTrackFitDialog);
+    connect(canvas, &QRootCanvas::requestCTCalibration, this, &QMainCanvas::openCTCalibration);
     connect(canvas, &QRootCanvas::requestATCalibration, this, &QMainCanvas::executeATCalibration);
     
     // Block 3: Setup & Parameter Definition Dialogs
@@ -1085,19 +1086,138 @@ void QMainCanvas::onSpectrumIncrement()
 }
 
 //==============================================================================
-// QMainCanvas::executeATCalibration
+// QMainCanvas::executeATCalibration (AT)
+//==============================================================================
+// Legacy Xtrackn AT = autoECALIBRATION(0) + TRACKFITDEF(0): AK pattern matching
+// and a DT refit, run without dialogs on the reference list and settings that
+// AK or DT used last (CalibSources.h, calibSession()). The result is applied to
+// the active spectrum and summarised on one console line. On any failure the
+// calibration is left unchanged. Usable in macros and macro cycles.
 //==============================================================================
 void QMainCanvas::executeATCalibration()
 {
-    // Auto trackfit calibration
-    if (range_markers.size() < 2) {
-        CommandPrompt::getInstance()->appendPlainText("Error: AT calibration requires at least 2 range markers.\n");
+    TracknHistogram *hist = getActiveTracknHistogram();
+    if (!hist) {
+        CommandPrompt::logWarning("AT", "No active spectrum in the selected pad.");
         return;
     }
-    
-    // Simulate auto trackfit by opening dialog and auto-triggering it (or directly triggering it if we had the backend logic)
-    // For now we will open the dialog, but we could bypass it.
-    openTrackFitDialog();
+
+    // Copy: the DT step below records its own (identical) settings into the session.
+    const CalibSession session = calibSession();
+    if (!session.hasLines()) {
+        CommandPrompt::logWarning("AT", "No reference lines yet. Run AK or DT once to choose the source; AT reuses it.");
+        return;
+    }
+
+    // 1. AK step: pattern-match the reference lines against a peak search
+    AutoCalibParams params;
+    for (const CalibSessionLine &l : session.lines) params.energies.push_back(l.energy);
+    std::sort(params.energies.begin(), params.energies.end());
+    params.energies.erase(std::unique(params.energies.begin(), params.energies.end()), params.energies.end());
+    params.minSlope      = session.minSlope;
+    params.maxSlope      = session.maxSlope;
+    params.maxOffset     = session.maxOffset;
+    params.peakSigma     = session.peakSigma;
+    params.peakThreshold = session.peakThreshold;
+
+    AutoCalibMatch match;
+    if (!AutoCalibDialog::matchPeaks(hist, params, match)) {
+        CommandPrompt::logWarning("AT", QString("Spectrum #%1: AK step failed: %2 Calibration unchanged.")
+                                            .arg(m_currentSpectrumIndex).arg(match.error));
+        return;
+    }
+    // Unattended, only trust a match that clearly beats every different calibration
+    // (AutoCalibMatch::isUnambiguous). A 2-line list cannot be cross-checked at all.
+    QString akNote;
+    if (params.energies.size() == 2) {
+        akNote = "2-line source: the match cannot be cross-checked";
+    } else if (!match.isUnambiguous()) {
+        CommandPrompt::logWarning("AT", QString("Spectrum #%1: AK step is ambiguous (%2 lines matched, RMS %3 ch; a different "
+                                                "calibration matches %4). Calibration unchanged.")
+                                            .arg(m_currentSpectrumIndex).arg(match.matched)
+                                            .arg(match.rmsCh, 0, 'f', 2).arg(match.runnerUpMatched));
+        return;
+    }
+
+    // 2. DT step: trace + (coupled) refit + polynomial, seeded with the AK calibration
+    TrackFitDialog dt(this, hist, m_currentSpectrumIndex, this);
+    std::vector<ReferenceGamma> lines;
+    const QString prefix = session.sourceName.isEmpty() ? QString("Custom") : session.sourceName;
+    for (const CalibSessionLine &l : session.lines) {
+        lines.push_back({l.energy, QString("%1 %2").arg(prefix).arg(l.energy, 0, 'f', 2), l.enabled, l.uncertainty});
+    }
+    dt.setReferenceLines(lines, session.sourceName);
+    dt.setTraceSettings(session.searchWindow, session.fitWidth, session.polyOrder, session.coupledFit);
+    dt.setInitialCalibration(match.a0, match.a1);
+
+    const TrackFitAutoResult res = dt.runAutomatic();
+    if (!res.ok) {
+        CommandPrompt::logWarning("AT", QString("Spectrum #%1: DT step failed: %2. Calibration unchanged.")
+                                            .arg(m_currentSpectrumIndex).arg(res.error));
+        return;
+    }
+
+    QString coeffs;
+    for (int k = 0; k < static_cast<int>(res.coeffs.size()); ++k) {
+        coeffs += QString(" A%1=%2").arg(k).arg(res.coeffs[k], 0, 'g', 8);
+    }
+    CommandPrompt::logInfo("AT", QString("Spectrum #%1: %2 calibrated, %3/%4 lines, order %5, RMS %6 keV (%7 fit):%8")
+                                     .arg(m_currentSpectrumIndex)
+                                     .arg(prefix)
+                                     .arg(res.used).arg(res.requested)
+                                     .arg(res.order)
+                                     .arg(res.rmsKeV, 0, 'f', 4)
+                                     .arg(res.engine)
+                                     .arg(coeffs));
+    if (!res.note.isEmpty()) {
+        CommandPrompt::logWarning("AT", QString("Coupled fit failed (%1); independent peak fits were used.").arg(res.note));
+    }
+    if (!akNote.isEmpty()) {
+        CommandPrompt::logWarning("AT", QString("Spectrum #%1: %2.").arg(m_currentSpectrumIndex).arg(akNote));
+    }
+}
+
+//==============================================================================
+// QMainCanvas::openCTCalibration (CT)
+//==============================================================================
+// Legacy Xtrackn CT (TRACKFIT) ran the DT fit over a list of spectra with a
+// whole-spectrum gain pre-fit, pausing on large gain jumps, and wrote CALnnn.DAT.
+// The Run-by-Run Calibration Manager (AR) implements the same pipeline, so CT
+// opens it, starting from the canvas spectrum's gain and the session's
+// reference lines when they are available.
+//==============================================================================
+void QMainCanvas::openCTCalibration()
+{
+    RunByRunManager dlg(this, this);
+
+    TracknHistogram *hist = getActiveTracknHistogram();
+    const CalibSession &session = calibSession();
+    if (hist && hist->IsCalibrated() && hist->GetCalibA1() > 0.0) {
+        const double disp = hist->GetCalibA1();
+        std::vector<AnchorPeakDef> anchors;
+        if (session.hasLines()) {
+            const TAxis *ax = hist->GetXaxis();
+            for (const CalibSessionLine &l : session.lines) {
+                if (!l.enabled) continue;
+                AnchorPeakDef a;
+                a.physicalEnergy = l.energy;
+                a.energyError = (l.uncertainty > 0.0) ? l.uncertainty : 0.05;
+                a.initialChannel = hist->EnergyToChannel(l.energy);
+                a.searchWindowCh = 5.0 / disp;
+                a.minCounts = 20.0;
+                a.expectedFwhmCh = 3.5 / disp;
+                if (a.initialChannel > ax->GetXmin() && a.initialChannel < ax->GetXmax()) {
+                    anchors.push_back(a);
+                }
+            }
+            if (anchors.size() < 2) anchors.clear();
+        }
+        dlg.prefillFromCalibration(disp, anchors);
+    }
+    CommandPrompt::logInfo("CT", "Batch TrackFit (legacy CT) is provided by the Run-by-Run Calibration Manager (AR).");
+
+    dlg.exec();
+    if (canvas) canvas->setFocus();
 }
 
 void QMainCanvas::onSpectrumDecrement()
@@ -1343,6 +1463,8 @@ bool QMainCanvas::executeMacroCommand(const QString &token)
         CommandPrompt::logDebug("Display", "Display behavior set to Auto Scale (ZN).");
     } else if (t == "MZ") {
         drawZeroLine();
+    } else if (t == "AT") {
+        executeATCalibration();
     } else {
         CommandPrompt::getInstance()->appendPlainText(
             QString("Warning: Unrecognized macro command token '%1'\n").arg(t));
@@ -1375,7 +1497,7 @@ void QMainCanvas::executeCommandString(const QString &cmdStr)
                 two == "ZI" || two == "ZR" || two == "ZG" ||
                 two == "ZW" || two == "ZJ" || two == "ZV" ||
                 two == "CW" || two == "DW" || two == "OS" ||
-                two == "O=" || two == "MZ" ||
+                two == "O=" || two == "MZ" || two == "AT" ||
                 two == "N+" || two == "N-" ||
                 (s[i] == '*' && s[i+1].isDigit())) {
                 tokens.push_back(two);
@@ -2238,8 +2360,8 @@ void QMainCanvas::openTrackFitDialog() {
 //==============================================================================
 // QMainCanvas::onDirectAutoTrace
 //==============================================================================
-// Direct AutoTrace fit (*T): Triggered via Ctrl + Click on the DT button.
-// Directly runs the automated track fit routine.
+// Ctrl + Click on the DT button: runs AT (automatic AK + DT recalibration,
+// no dialogs), see executeATCalibration.
 //==============================================================================
 void QMainCanvas::onDirectAutoTrace() {
     TracknHistogram *hist = getActiveTracknHistogram();
@@ -2247,7 +2369,7 @@ void QMainCanvas::onDirectAutoTrace() {
         QMessageBox::warning(this, "AutoTrace / TrackFit", "No active spectrum loaded in the selected pad.");
         return;
     }
-    CommandPrompt::getInstance()->appendPlainText("Executing Direct AutoTrace (*T)...\n");
+    executeATCalibration();
     TrackFitDialog dlg(this, hist, m_currentSpectrumIndex, this);
     dlg.onAutoTraceClicked();
     if (canvas) {
@@ -3332,6 +3454,22 @@ void QMainCanvas::openPeakWidthModeDialog() {
 void QMainCanvas::openAutoCalibDialog() {
     AutoCalibDialog dlg(this, this);
     dlg.exec();
+
+    // AK -> DT hand-off: refine AK's pattern-matched linear calibration with fitted
+    // centroids. DT is seeded with AK's gain/offset and reference lines, and Auto-Trace
+    // runs as soon as the dialog is shown.
+    if (dlg.refineRequested()) {
+        TracknHistogram *hist = getActiveTracknHistogram();
+        if (hist) {
+            TrackFitDialog dt(this, hist, m_currentSpectrumIndex, this);
+            dt.setInitialCalibration(dlg.refineOffset(), dlg.refineGain());
+            if (dlg.refineSourceName().isEmpty() || !dt.selectSourceByName(dlg.refineSourceName())) {
+                dt.setCustomReferenceEnergies(dlg.refineEnergies());
+            }
+            QTimer::singleShot(0, &dt, [&dt]() { dt.onAutoTraceClicked(); });
+            dt.exec();
+        }
+    }
     if (canvas) canvas->setFocus();
 }
 

@@ -121,6 +121,10 @@ public:
     explicit RunByRunManager(QMainCanvas *mainCanvas, QWidget *parent = nullptr);
     ~RunByRunManager() override;
 
+    // CT entry point: start from the canvas spectrum's gain and the session's reference
+    // lines. Does not touch the canvas calibration (unlike editing the dispersion box).
+    void prefillFromCalibration(double dispersion, const std::vector<AnchorPeakDef> &anchors);
+
 private slots:
     void onBrowseRunsClicked();
     void onAddAnchorClicked();

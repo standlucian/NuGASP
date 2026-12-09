@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NuTrackN User Manual (Version 2.1.2)</title>
+  <title>NuTrackN User Manual (Version 2.1.3)</title>
   
   <!-- KaTeX for rendering formulas -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -342,7 +342,7 @@
           color: #64748b;
         }
         @bottom-right {
-          content: "NuTrackN User Manual (v2.1.2)";
+          content: "NuTrackN User Manual (v2.1.3)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -359,7 +359,7 @@
           color: #64748b;
         }
         @bottom-left {
-          content: "NuTrackN User Manual (v2.1.2)";
+          content: "NuTrackN User Manual (v2.1.3)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -513,7 +513,7 @@
   <div class="container">
     <div class="title-page">
 <h1>NuTrackN (NuGASP) Official User Manual</h1>
-<p><strong>Version 2.1.2</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
+<p><strong>Version 2.1.3</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
 <strong>Architecture</strong>: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine<br />
 <strong>Quick Help Shortcut</strong>: Press <strong><code>H</code></strong> or <strong><code>?</code></strong> (or <strong><code>F1</code></strong>) on the spectrum canvas at any time.</p>
 </div>
@@ -521,7 +521,7 @@
 <div class="inside-cover-page">
   <div class="colophon">
     <div class="colophon-title">NuTrackN Official User Manual</div>
-    <div class="colophon-meta">Release Version 2.1.2 (2026 Edition)</div>
+    <div class="colophon-meta">Release Version 2.1.3 (2026 Edition)</div>
 
     <div class="colophon-block">
       <strong>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</strong><br>
@@ -542,7 +542,7 @@
 
     <div class="colophon-block">
       <strong>Standard Academic Citation:</strong><br>
-      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.2, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
+      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.3, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
     </div>
 
     <div class="colophon-notice">
@@ -617,7 +617,9 @@
 <li><a href="#73-fast-2-point--linear-calibration-routines-k--cal2p">7.3 Fast 2-Point &amp; Linear Calibration Routines (<code>K</code> &amp; <code>Cal2P</code>)</a></li>
 <li><a href="#74-full-polynomial-calibration-dialog-dk">7.4 Full Polynomial Calibration Dialog (<code>DK</code>)</a></li>
 <li><a href="#75-automated-standard-radioisotope-calibration-ak">7.5 Automated Standard Radioisotope Calibration (<code>AK</code>)</a></li>
-<li><a href="#76-detector-full-energy-peak-efficiency-calibration-de">7.6 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</a></li>
+<li><a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">7.6 Refining a Calibration with AutoTrace / TrackFit (<code>DT</code>)</a></li>
+<li><a href="#77-unattended-recalibration-at--batch-trackfit-ct">7.7 Unattended Recalibration (<code>AT</code>) &amp; Batch TrackFit (<code>CT</code>)</a></li>
+<li><a href="#78-detector-full-energy-peak-efficiency-calibration-de">7.8 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</a></li>
 </ul>
 </li>
 <li><a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)</a><ul>
@@ -861,13 +863,13 @@ NuTrackN keyboard commands are executed directly on the interactive spectrum can
 <p>If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:</p>
 <blockquote>
 <p><strong>Text Citation:</strong><br />
-L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.2, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
+L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.3, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
 </blockquote>
 <pre><code class="language-bibtex">@misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.2},
+  version      = {2.1.3},
   institution  = {Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -1795,13 +1797,63 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <li><strong>Standard Source Catalog</strong>: Built-in multi-line reference tables for <strong>$^{60}\text{Co}$</strong> (<code>1173.228, 1332.492 keV</code>), <strong>$^{152}\text{Eu}$</strong> (<code>121.8–1408.0 keV</code>), <strong>$^{133}\text{Ba}$</strong> (<code>53.2–383.9 keV</code>; the weak 79.6 keV line is omitted because it is unresolved from 81.0 keV), <strong>$^{88}\text{Y}$</strong>, <strong>$^{22}\text{Na}$</strong>, <strong>$^{56}\text{Co}$</strong> (<code>846.8–3548.1 keV</code>), <strong>$^{57}\text{Co}$</strong>, <strong>$^{134}\text{Cs}$</strong>, <strong>$^{226}\text{Ra}$</strong>, and <strong>$^{241}\text{Am}$</strong>.</li>
 <li><strong>Manual Energies</strong>: Enter any comma- or space-separated list of $\ge 2$ literature energies in keV.</li>
 <li><strong>From File</strong>: Load a plain-text energy list (<code>.txt</code>, <code>.dat</code>, <code>.ener</code>; one energy per line—only the first number on each line is read, so extra columns such as uncertainties or intensities are ignored; lines starting with <code>#</code> or <code>!</code> are comments).</li>
+<li><strong>Remembered choices</strong>: The selected source, the manual energy list, the file path, and which of the three options is chosen are saved each time you click <strong><code>Search &amp; Match Peaks</code></strong>. The dialog reopens with them, including after a restart.</li>
 </ul>
 </li>
 <li>Configure the <strong>Calibration Gain Window &amp; Search Limits</strong>: <strong><code>Min/Max Slope (keV/ch)</code></strong>, <strong><code>Max |Offset| (keV)</code></strong>, <strong><code>Peak Sigma (ch)</code></strong> (minimum <code>1.0</code>), and <strong><code>Peak Threshold (%)</code></strong> (default <code>5.0%</code>).</li>
-<li>Click <strong><code>Search &amp; Match Peaks</code></strong>: NuTrackN runs <code>TSpectrum</code> peak detection over the full spectrum, performs 1-to-1 combinatorial pattern matching (each trial calibration assigns reference lines to peaks closest-pair-first within $\max(3, 2\sigma)$ channels; the trial matching the most lines wins, with ties broken by RMS channel residual or, for two-line matches, by peak intensity), fits the linear calibration over all matched lines, and previews every matched peak and energy residual in the table.</li>
-<li>Click <strong><code>Apply Calibration</code></strong> to bind the calibration to the active spectrum and log the result.</li>
+<li>Click <strong><code>Search &amp; Match Peaks</code></strong>: NuTrackN runs <code>TSpectrum</code> peak detection over the full spectrum, performs 1-to-1 combinatorial pattern matching (each trial calibration assigns reference lines to peaks closest-pair-first within $\max(3, 2\sigma)$ channels; the trial matching the most lines wins, with ties broken by RMS channel residual or, for two-line matches, by peak intensity), fits the linear calibration over all matched lines, and previews every matched peak and energy residual in the table. The status line gives the result, the number of lines matched out of those that fall inside the spectrum, the RMS scatter of the matched peaks about the line (in channels), and a verdict:<ul>
+<li><strong>Unambiguous</strong>: at least 3 lines matched, at least 2 more than any <em>different</em> calibration (one sharing at most one peak–line pair with the result), and an RMS within $0.2\times$ the matching tolerance. Tested against every catalog source on 152Eu, 133Ba, 60Co and 137Cs spectra, correct sources always passed and wrong sources never did.</li>
+<li><strong>Ambiguous</strong> (highlighted): another calibration, shown, matches almost as many lines. This is typical when the wrong source is selected, or when the lines are only faint background (for example radon daughters). Check the source and the slope / offset limits.</li>
+<li><strong>Only 2 lines matched</strong> (highlighted): any two peaks fit a straight line, so the result cannot be cross-checked. This is always the case for two-line sources such as $^{60}\text{Co}$, $^{22}\text{Na}$ and $^{241}\text{Am}$.</li>
+<li><strong>Stale results</strong>: Changing any input after a search disables <strong><code>Apply</code></strong> and <strong><code>Refine in DT...</code></strong> until you search again.</li>
+</ul>
+</li>
+<li>Click <strong><code>Apply Calibration</code></strong> to bind the linear calibration to the active spectrum and log the result—or click <strong><code>Refine in DT...</code></strong> to hand it to AutoTrace / TrackFit (<a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">Section 7.6</a>), which fits every peak with a Gaussian and can apply a higher-order polynomial.</li>
 </ol>
-<h3 id="76-detector-full-energy-peak-efficiency-calibration-de">7.6 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</h3>
+<div class="alert alert-tip"><div class="alert-title">TIP</div>
+<p><strong><code>AK</code> finds, <code>DT</code> refines:</strong> <code>AK</code> needs no starting calibration but takes peak positions directly from the <code>TSpectrum</code> search and fits only a straight line. For the most accurate calibration, use <strong><code>Refine in DT...</code></strong>: DT opens with AK's gain, offset and source already set, and runs Auto-Trace immediately. Once AK or DT has been set up, <strong><code>AT</code></strong> repeats both steps on any spectrum without dialogs (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</p>
+</div>
+<h3 id="76-refining-a-calibration-with-autotrace--trackfit-dt">7.6 Refining a Calibration with AutoTrace / TrackFit (<code>DT</code>)</h3>
+<p>Press <strong><code>DT</code></strong> (or click the <strong><code>DT</code></strong> toolbar button) to open the <strong>AutoTrace / TrackFit Calibration Manager</strong>, or arrive here from <strong><code>AK</code></strong> via <strong><code>Refine in DT...</code></strong>. DT starts from an approximate calibration, predicts where each reference line should appear, locates and fits every peak it finds, refits them together in one coupled fit (as legacy Xtrackn <code>DT</code> did), and solves a polynomial calibration over the fitted centroids.</p>
+<div class="alert alert-note"><div class="alert-title">NOTE</div>
+<p>Unlike <strong><code>AK</code></strong>, DT does not search the whole spectrum: each peak must lie within the <strong><code>Window (±ch)</code></strong> of its predicted channel. If the active spectrum is uncalibrated, start with <strong><code>AK</code></strong> (or <strong><code>K</code></strong> / <strong><code>Cal2P</code></strong>) and refine from there.</p>
+</div>
+<ol>
+<li><strong>Choose the reference lines (<code>Source</code>)</strong>: Select a source from the same NNDC catalog used by <strong><code>AK</code></strong> (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>), plus single-line $^{137}\text{Cs}$ (<code>661.657 keV</code>). Strong, well-isolated lines are checked in the <strong><code>Use</code></strong> column by default; weaker or blended lines are listed unchecked so you can opt in. <strong><code>+ Add Line...</code></strong> adds any energy and <strong><code>- Remove Selected</code></strong> deletes a row (both switch the source to <strong><code>Custom / User-Defined...</code></strong>).</li>
+<li><strong>Set the starting point</strong>:<ul>
+<li><strong><code>Initial Gain</code></strong> (keV/ch) and <strong><code>Offset</code></strong> (keV) are pre-filled from the active spectrum's calibration ($A_1$, $A_0$), or <code>0.5 keV/ch</code> and <code>0</code> when uncalibrated (or AK's result when coming from <strong><code>AK</code></strong>). While you leave them untouched on a calibrated spectrum, channels are predicted by inverting the spectrum's <strong>full</strong> calibration, so quadratic terms are honoured; editing either value switches to the straight line $ch = (E - \text{Offset}) / \text{Gain}$.</li>
+<li><strong><code>Window (±ch)</code></strong> (<code>5</code>–<code>200</code>, default <code>25</code>): how far from the predicted channel each peak is searched for.</li>
+<li><strong><code>Fit Width</code></strong> (<code>1.2</code>–<code>6.0</code>, default <code>2.5</code>): scales the Gaussian fit window around each peak: half-width $\max(6,\ 1.5 \times \text{Fit Width} \times \sigma)$ channels, with $\sigma$ estimated from the peak's measured half-maximum width (about $\max(6,\ 3.75 \times \text{Fit Width})$ for a typical 6 ch FWHM). The window therefore follows the peak width on finely or coarsely binned spectra.</li>
+<li><strong><code>Fit Engine</code></strong>: <strong><code>Coupled (Xtrackn boundfit)</code></strong> (default) or <strong><code>Independent peaks</code></strong> — see step 3.</li>
+</ul>
+</li>
+<li><strong>Click <code>▶ Auto-Trace &amp; Fit</code></strong>:<ul>
+<li><strong>Pass 1</strong>: For each checked line, NuTrackN predicts its channel (step 2), takes the highest bin within the window, requires it to stand at least 5 counts above the lower of the two window-edge bins, and fits a Gaussian plus linear background (falling back to a pure Gaussian if that fit fails). A fit is accepted when its centroid stays inside the fit window and its FWHM lies between <code>0.8</code> and <code>50</code> channels.</li>
+<li><strong>Shared peaks</strong>: If two lines end up fitted to the same peak (centroids closer than half a FWHM — typically a weak line next to a strong one within the window), only the line predicted closer to it keeps the fit; the other is marked <code>Shared peak</code> and left to Pass 2.</li>
+<li><strong>Pass 2</strong>: If at least two peaks matched, every line is re-predicted from them (quadratic from 4 matched peaks, linear otherwise) and searched again in a narrow window of $\pm\max(3,\ 0.75\,\text{FWHM})$ channels (never wider than <code>Window</code>). This recovers missed lines and resolves close pairs such as 152Eu 1085.8 / 1089.7 keV; the shared-peak check is applied again afterwards.</li>
+<li><strong>Coupled refit</strong> (<code>Coupled</code> engine): all matched peaks are refitted at once with the same engine AR uses (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>), a port of legacy Xtrackn <code>boundfit</code>. Peak positions are not free: they follow one shared calibration polynomial (quadratic when the requested order is ≥ 2 and at least 4 peaks matched — 3 with <strong><code>Allow exact fit</code></strong> — otherwise linear), and every peak width follows one shared $\sigma^2(E) = w_0 + w_1 E$. Each peak keeps only its own amplitude, and each fit region its own flat background (shaped by a SNIP continuum estimate; overlapping regions are merged). The fit maximises a Poisson likelihood in two passes — widths frozen, then released — so strong peaks steady the positions of weak ones. The reported centroid is the background-subtracted centroid of the data within $\pm 1.8\sigma$ of the coupled position. If the coupled fit fails (it handles at most 32 peaks), DT keeps the independent fits, says so next to the RMS residual, and logs the reason in the console.</li>
+<li>The <strong>Status</strong> column reports <code>✓ Matched</code>, <code>Low Counts</code> (no acceptable peak), <code>Out of Range</code> (predicted outside the spectrum), <code>Shared peak</code> (lost a peak to a closer line), or <code>Excluded</code>. Every trace starts from scratch: lines excluded at trace time carry no old fit results.</li>
+</ul>
+</li>
+<li><strong>Inspect the fits</strong>: The <strong>All Fits</strong> window opens automatically, showing every peak's spectrum slice with its fitted Gaussian and baseline. Click any tile to exclude or include that peak, change the <strong>Polynomial Order</strong>, and click <strong><code>✓ Accept Calibration</code></strong> to apply the result to the active spectrum (or <strong><code>Close / Return</code></strong> to keep editing). The same views are available in the main dialog:<ul>
+<li><strong><code>📋 Table &amp; Live Inspector</code></strong>: Per-line table (<code>Use</code>, <code>Ref (keV)</code>, <code>Pred. Ch</code>, <code>Centroid (ch)</code>, <code>Err</code>, <code>FWHM (keV)</code>, <code>Area</code>, <code>Recal (keV)</code>, <code>ΔE (keV)</code>, <code>Status</code>; residuals above <code>1 keV</code> are highlighted) plus a zoomed fit inspector for the selected line with an <strong>Exclude / Include</strong> toggle. The toggle (like the <code>Use</code> checkbox and the <strong>Polynomial Order</strong> selector) refits at once: with the <code>Coupled</code> engine the coupled fit is redone over the lines now included, seeded by their current centroids, so an excluded line no longer pulls on the shared position and width model; then the polynomial is refitted. Toggles made in the <strong>View All Fits</strong> grid are applied the same way when it closes. A line excluded <em>before</em> the trace has no fit to re-include: run <strong>Auto-Trace</strong> again.</li>
+<li><strong><code>👁 Multi-Peak Fit Grid (Xtrackn View)</code></strong>: All fits as clickable tiles; <strong><code>🔍 All Fits...</code></strong> reopens the dedicated window.</li>
+</ul>
+</li>
+<li><strong>Review the calibration</strong>: Select <strong>Polynomial Order</strong> 1–3 (default quadratic). With too few matched peaks the order is lowered to $N-2$, so one point stays spare and the RMS residual still checks the calibration (linear is the floor; with 2 peaks it is an exact line). A note under the equation says when this happened. Tick <strong><code>Allow exact fit</code></strong> to lower only to $N-1$ instead, e.g. a quadratic through 3 points: the curve then passes through every point, the RMS is <code>0</code> and checks nothing, and the note says so. AT always uses the $N-2$ rule. The weighted least-squares polynomial $E(ch) = \sum_k A_k\,ch^k$ over the checked, matched centroids is shown with its RMS residual and the engine used. Each point is weighted by $1/(\sigma_{ch}^2 (dE/dch)^2 + \sigma_E^2)$, with the centroid error $\sigma_{ch}$ floored at <code>0.02</code> ch and $\sigma_E$ the catalog energy uncertainty (<code>0</code> for custom lines). It is shown together with a linear resolution relation $\text{FWHM}(E) = a + b\,E$ fitted to the peak widths.</li>
+<li><strong>Apply or save</strong>: <strong><code>✓ Apply to Active Spectrum</code></strong>, <strong><code>Apply to All Open Spectra</code></strong> (every pad in the grid), or <strong><code>Save...</code></strong> to a <code>.cal</code> / <code>.mcal</code> file (local or remote).</li>
+</ol>
+<h3 id="77-unattended-recalibration-at--batch-trackfit-ct">7.7 Unattended Recalibration (<code>AT</code>) &amp; Batch TrackFit (<code>CT</code>)</h3>
+<p><strong><code>AT</code> — AK + DT with no dialogs.</strong> Press <strong><code>AT</code></strong> (or <strong>Ctrl + Click</strong> the <strong><code>DT</code></strong> toolbar button) to recalibrate the active spectrum in one step, as legacy Xtrackn <code>AT</code> did:</p>
+<ol>
+<li><strong>AK step</strong>: peak search and pattern matching (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>) with every line of the current reference list. The match must be <strong>unambiguous</strong>; otherwise <code>AT</code> stops. A two-line source cannot be cross-checked, so <code>AT</code> proceeds but adds a warning to its console line.</li>
+<li><strong>DT step</strong>: Auto-Trace, coupled refit and polynomial fit (<a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">Section 7.6</a>) seeded with the AK result, using the checked lines.</li>
+<li>The calibration is applied to the active spectrum and summarised on one console line: spectrum index, lines used / requested, polynomial order, RMS residual, engine, and coefficients.</li>
+</ol>
+<p><code>AT</code> reuses the <strong>reference list and settings of whichever of <code>AK</code> or <code>DT</code> you ran last</strong> in this session (source, checked lines, slope/offset limits, peak sigma and threshold, window, fit width, polynomial order, fit engine) — run one of them once to choose them. If either step fails, <code>AT</code> prints why and <strong>leaves the calibration unchanged</strong>.</p>
+<p>Because it needs no input, <code>AT</code> also works as a macro token (<a href="#102-supported-automation-tokens--command-strings">Section 10.2</a>). For example, a macro <code>AT; *1</code> run as a cycle recalibrates one detector after another.</p>
+<p><strong><code>CT</code> — batch TrackFit over runs.</strong> Legacy Xtrackn <code>CT</code> ran the DT fit over a list of spectra, pre-aligning each to the previous one with a whole-spectrum gain fit, pausing on large gain jumps, and writing one calibration line per run (<code>CALnnn.DAT</code>). The <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> implements that pipeline (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>), so pressing <strong><code>CT</code></strong> opens AR. When the active spectrum is calibrated, AR starts with its gain as the <strong>Nominal Dispersion</strong> and, if <code>AK</code> or <code>DT</code> has been run, the checked reference lines as anchor peaks (at their predicted channels). Opening AR this way does not change the spectrum's calibration.</p>
+<h3 id="78-detector-full-energy-peak-efficiency-calibration-de">7.8 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</h3>
 <p>The absolute full-energy peak efficiency at energy $E_γ$ is determined from standard calibrated radioactive sources:
 $$\epsilon(E_γ) = \frac{N_{net}(E_γ)}{A_{act} \cdot I_γ \cdot t_{live}}$$
 where:
@@ -1831,7 +1883,7 @@ where:
 </code></pre>
 <h3 id="82-sequence-preparation--anchor-peak-configuration">8.2 Sequence Preparation &amp; Anchor Peak Configuration</h3>
 <ol>
-<li>Open the <strong>Run-by-Run Manager</strong> by pressing <strong><code>AR</code></strong> or clicking the <strong>Run-by-Run</strong> toolbar button.</li>
+<li>Open the <strong>Run-by-Run Manager</strong> by pressing <strong><code>AR</code></strong> or clicking the <strong>Run-by-Run</strong> toolbar button. <strong><code>CT</code></strong> opens it too, pre-filled from the active spectrum (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</li>
 <li><strong>Load Run Sequence &amp; Configure Detector Array</strong>:</li>
 <li>Select a sequence file or batch directory containing spectra for all experimental runs (e.g., <code>run0001.spe</code> through <code>run0250.spe</code>), either locally or over an active SSH session.</li>
 <li>Specify the <strong>Detector Range</strong> (<code>detectorStart</code> to <code>detectorEnd</code>, e.g., Detectors <code>0</code> to <code>24</code>), <strong>Spectrum Channel Length</strong> (e.g., <code>4096</code> (4k), <code>8192</code> (8k), <code>16384</code> (16k), <code>65536</code> (64k)), <strong>Binary Format</strong> (<code>LongInt32</code>, <code>ShortInt16</code>, <code>Float32</code>, etc.), <strong>Nominal Dispersion</strong> (in keV/ch, e.g., <code>1.0</code> or <code>0.5</code>), and <strong>Polynomial Order</strong> (Linear $a_0, a_1$ or Quadratic $a_0, a_1, a_2$).</li>
@@ -1993,6 +2045,7 @@ NuTrackN's development currently focuses on intuitive, user-friendly graphical d
     - <strong><code>CI</code> / <code>CJ</code></strong>: Integrate spectrum region (CI without background, CJ with linear background subtraction).
     - <strong><code>AG</code> / <code>AJ</code></strong>: Execute automatic Gaussian peak fit or automatic ROI integration at the cursor.
     - <strong><code>CP</code> / <code>MP</code> / <code>ZP</code></strong>: Execute automated peak search (<code>CP</code>), show peak labels (<code>MP</code>), or clear peak markers (<code>ZP</code>).
+    - <strong><code>AT</code></strong>: Recalibrate the active spectrum with AK + DT, no dialogs (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).
     - <strong><code>OR</code> / <code>DR</code> / <code>SSH</code></strong>: Open the Remote Data / SSH Session Manager.
 - <strong>Nested Macro Calls</strong>: Including a digit <code>0</code>–<code>9</code> inside a command string invokes that sub-macro (up to a recursion depth of 10).</p>
 <h3 id="103-numeric-macros-0-through-9--repetition-cycles">10.3 Numeric Macros (0 through 9) &amp; Repetition Cycles</h3>
@@ -2494,7 +2547,22 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 <tr>
 <td style="text-align: left;"><strong><code>AK</code></strong></td>
 <td style="text-align: left;"><strong>Auto Calibration</strong></td>
-<td style="text-align: left;">Automated multi-source calibration ($^{60}\text{Co}, ^{137}\text{Cs}, ^{152}\text{Eu}$)</td>
+<td style="text-align: left;">Pattern-matching linear calibration from a standard source or energy list</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong><code>DT</code></strong></td>
+<td style="text-align: left;"><strong>AutoTrace / TrackFit</strong></td>
+<td style="text-align: left;">Refine a calibration with fitted (coupled) peak centroids and a polynomial</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong><code>AT</code></strong></td>
+<td style="text-align: left;"><strong>Auto Recalibrate</strong></td>
+<td style="text-align: left;">AK + DT on the active spectrum with no dialogs (macro-capable)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong><code>CT</code></strong></td>
+<td style="text-align: left;"><strong>Batch TrackFit</strong></td>
+<td style="text-align: left;">Opens the Run-by-Run manager (<code>AR</code>) pre-filled from the active spectrum</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>AR</code></strong></td>

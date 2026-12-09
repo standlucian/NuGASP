@@ -482,7 +482,8 @@ public slots:
     // Energy calibration dialogs
     void openEnCalDialog();
     void openTrackFitDialog();
-    void executeATCalibration();
+    void executeATCalibration();   // AT: automatic AK + DT refit, no dialogs
+    void openCTCalibration();      // CT: batch TrackFit -> Run-by-Run manager (AR)
     void openIntegralDialog();
     void closeIntegralDialog();
     void onDirectAutoTrace();

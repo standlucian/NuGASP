@@ -3,6 +3,8 @@
 #include "tracknhistogram.h"
 #include "calib.h"
 #include "Design.h"
+#include "CalibSources.h"
+#include "RunByRunEngine.h"
 
 #include "TF1.h"
 #include "TCanvas.h"
@@ -14,6 +16,8 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QSignalBlocker>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -300,31 +304,40 @@ void PeakFitTileWidget::paintEvent(QPaintEvent *)
 //==============================================================================
 namespace TrackFitMath {
 
+// Least-squares polynomial E(ch) = sum A_k ch^k. Channels are scaled to [0, 1]
+// before forming the normal equations (raw channels make the cubic system
+// ill-conditioned); coefficients are scaled back on return. Optional weights.
 bool solvePolynomial(const std::vector<double> &chs,
                      const std::vector<double> &ens,
                      int order,
-                     std::vector<double> &outCoeffs)
+                     std::vector<double> &outCoeffs,
+                     const std::vector<double> *weights = nullptr)
 {
     const int N = static_cast<int>(chs.size());
     const int nPar = order + 1;
     if (N < nPar) return false;
+
+    double scale = 0.0;
+    for (double c : chs) scale = std::max(scale, std::abs(c));
+    if (scale <= 0.0) scale = 1.0;
 
     // Normal Equations: M * A = Y
     std::vector<std::vector<double>> M(nPar, std::vector<double>(nPar, 0.0));
     std::vector<double> Y(nPar, 0.0);
 
     for (int i = 0; i < N; ++i) {
-        const double c = chs[i];
+        const double c = chs[i] / scale;
         const double e = ens[i];
+        const double w = (weights && i < static_cast<int>(weights->size())) ? (*weights)[i] : 1.0;
         std::vector<double> cp(2 * nPar, 1.0);
         for (int p = 1; p < 2 * nPar; ++p) {
             cp[p] = cp[p - 1] * c;
         }
 
         for (int j = 0; j < nPar; ++j) {
-            Y[j] += e * cp[j];
+            Y[j] += w * e * cp[j];
             for (int k = 0; k < nPar; ++k) {
-                M[j][k] += cp[j + k];
+                M[j][k] += w * cp[j + k];
             }
         }
     }
@@ -341,7 +354,7 @@ bool solvePolynomial(const std::vector<double> &chs,
         std::swap(M[i], M[maxRow]);
         std::swap(Y[i], Y[maxRow]);
 
-        if (std::abs(M[i][i]) < 1e-18) {
+        if (std::abs(M[i][i]) < 1e-14 * std::max(1.0, std::abs(M[0][0]))) {
             return false;
         }
 
@@ -363,8 +376,57 @@ bool solvePolynomial(const std::vector<double> &chs,
         coeffs[i] = sum / M[i][i];
     }
 
+    // Undo the channel scaling: A_k = A'_k / scale^k
+    double sk = 1.0;
+    for (int k = 0; k < nPar; ++k) {
+        coeffs[k] /= sk;
+        sk *= scale;
+    }
+
     outCoeffs = coeffs;
     return true;
+}
+
+// Weighted energy calibration over the included, fitted peaks. Each point is
+// weighted by 1 / (sigma_ch^2 * (dE/dch)^2 + sigma_E^2), with the slope taken
+// from an unweighted first pass. With too few points the order is lowered to
+// N-2, so one point stays spare and the RMS residual still checks the fit; with
+// allowExact it is lowered only to N-1 (an exact fit, RMS 0). Linear is the floor.
+bool fitCalibration(const std::vector<TrackFitPeakResult> &peaks,
+                    int requestedOrder,
+                    std::vector<double> &outCoeffs,
+                    int &outUsed,
+                    int &outOrder,
+                    bool allowExact = false)
+{
+    std::vector<double> chs, ens, chErr, enErr;
+    for (const auto &res : peaks) {
+        if (res.isIncluded && res.fittedCentroid > 0.0 && res.refEnergy > 0.0) {
+            chs.push_back(res.fittedCentroid);
+            ens.push_back(res.refEnergy);
+            chErr.push_back(std::max(0.02, res.centroidErr > 0.0 ? res.centroidErr : 0.05));
+            enErr.push_back(std::max(0.0, res.refEnergyErr));
+        }
+    }
+    const int N = static_cast<int>(chs.size());
+    outUsed = N;
+    outOrder = std::min(requestedOrder, std::max(1, N - (allowExact ? 1 : 2)));
+    if (N < 2) return false;
+
+    std::vector<double> seed;
+    if (!solvePolynomial(chs, ens, outOrder, seed)) return false;
+
+    std::vector<double> w(N, 1.0);
+    for (int i = 0; i < N; ++i) {
+        double slope = 0.0, cp = 1.0;
+        for (int k = 1; k < static_cast<int>(seed.size()); ++k) {
+            slope += k * seed[k] * cp;
+            cp *= chs[i];
+        }
+        const double sE = slope * chErr[i];
+        w[i] = 1.0 / std::max(1e-8, sE * sE + enErr[i] * enErr[i]);
+    }
+    return solvePolynomial(chs, ens, outOrder, outCoeffs, &w);
 }
 
 void evaluateResiduals(std::vector<TrackFitPeakResult> &peaks,
@@ -409,6 +471,8 @@ void evaluateResiduals(std::vector<TrackFitPeakResult> &peaks,
 void fitFwhmRelation(const std::vector<TrackFitPeakResult> &peaks,
                      double &outIntercept, double &outSlope)
 {
+    outIntercept = 0.0;
+    outSlope = 0.0;
     double sumX = 0.0, sumY = 0.0, sumXX = 0.0, sumXY = 0.0;
     int fwhmPts = 0;
     for (const auto &res : peaks) {
@@ -446,6 +510,24 @@ QString formatEquation(const std::vector<double> &coeffs, int order, int pointCo
     return eqStr;
 }
 
+// Explains a lowered order or an exact fit (empty when neither applies).
+QString orderNote(int requestedOrder, int order, int pointCount, bool allowExact)
+{
+    const bool isDark = Design::getDialogBackgroundColor().lightness() < 128;
+    const QString warnColor = isDark ? "#f0c674" : "#b45309";
+    QString text;
+    if (!allowExact && order < requestedOrder && order + 1 <= pointCount - 1) {
+        text = QString("Order lowered to %1 so that one of the %2 points stays spare to check the fit. "
+                       "Tick <i>Allow exact fit</i> to use order %3.")
+                   .arg(order).arg(pointCount).arg(order + 1);
+    } else if (pointCount >= 2 && order == pointCount - 1) {
+        text = QString("Exact fit: %1 points for %2 coefficients, so the RMS residual is 0 and does not check the calibration.")
+                   .arg(pointCount).arg(order + 1);
+    }
+    if (text.isEmpty()) return text;
+    return QString("<br><span style='color:%1;'>%2</span>").arg(warnColor, text);
+}
+
 } // namespace TrackFitMath
 
 //==============================================================================
@@ -453,10 +535,12 @@ QString formatEquation(const std::vector<double> &coeffs, int order, int pointCo
 //==============================================================================
 TrackFitInspectionDialog::TrackFitInspectionDialog(const std::vector<TrackFitPeakResult> &peakResults,
                                                    int polyOrder,
+                                                   bool allowExactFit,
                                                    QWidget *parent)
     : QDialog(parent),
       m_peaks(peakResults),
       m_polyOrder(std::max(1, std::min(3, polyOrder))),
+      m_allowExactFit(allowExactFit),
       m_rmsResidual(0.0),
       m_fwhmIntercept(0.0),
       m_fwhmSlope(0.0),
@@ -472,7 +556,7 @@ TrackFitInspectionDialog::TrackFitInspectionDialog(const std::vector<TrackFitPea
     mainLayout->setContentsMargins(12, 12, 12, 12);
 
     // 1. Top Header Bar
-    QGroupBox *headerBox = new QGroupBox("Inspection & Recalibration", this);
+    QGroupBox *headerBox = new QGroupBox("Inspection && Recalibration", this);
     QHBoxLayout *headerLayout = new QHBoxLayout(headerBox);
     headerLayout->setContentsMargins(10, 8, 10, 8);
 
@@ -592,31 +676,22 @@ void TrackFitInspectionDialog::onAcceptCalibration()
 
 void TrackFitInspectionDialog::recalculateRegression()
 {
-    std::vector<double> chs, ens;
     int matchedCount = 0;
     for (const auto &res : m_peaks) {
-        if (res.fittedCentroid > 0.0) {
-            matchedCount++;
-            if (res.isIncluded && res.refEnergy > 0.0) {
-                chs.push_back(res.fittedCentroid);
-                ens.push_back(res.refEnergy);
-            }
-        }
+        if (res.fittedCentroid > 0.0) matchedCount++;
     }
 
-    const int N = static_cast<int>(chs.size());
-    const int effectiveOrder = std::min(m_polyOrder, std::max(1, N - 1));
-
-    bool ok = false;
-    if (N >= 2) {
-        ok = TrackFitMath::solvePolynomial(chs, ens, effectiveOrder, m_calibCoeffs);
-    }
+    int N = 0;
+    int effectiveOrder = 1;
+    const bool ok = TrackFitMath::fitCalibration(m_peaks, m_polyOrder, m_calibCoeffs, N, effectiveOrder,
+                                                 m_allowExactFit);
 
     if (ok) {
         TrackFitMath::evaluateResiduals(m_peaks, m_calibCoeffs, m_rmsResidual);
         TrackFitMath::fitFwhmRelation(m_peaks, m_fwhmIntercept, m_fwhmSlope);
 
-        m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, effectiveOrder, N));
+        m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, effectiveOrder, N) +
+                               TrackFitMath::orderNote(m_polyOrder, effectiveOrder, N, m_allowExactFit));
         m_lblRms->setText(QString("RMS Residual: &plusmn;%1 keV").arg(m_rmsResidual, 0, 'f', 4));
         m_lblFwhm->setText(QString("<b>Resolution:</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
                               .arg(m_fwhmIntercept, 0, 'f', 3).arg(m_fwhmSlope, 0, 'g', 4));
@@ -666,7 +741,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     mainLayout->setContentsMargins(12, 12, 12, 12);
 
     // --- Header Box: Target spectrum info & current status ---
-    QGroupBox *headerBox = new QGroupBox("Target Spectrum & Calibration", this);
+    QGroupBox *headerBox = new QGroupBox("Target Spectrum && Calibration", this);
     QHBoxLayout *headerLayout = new QHBoxLayout(headerBox);
     headerLayout->setContentsMargins(10, 8, 10, 8);
 
@@ -706,7 +781,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     leftLayout->setContentsMargins(0, 0, 0, 0);
 
     // Controls box
-    QGroupBox *controlsBox = new QGroupBox("Calibration Source & Search Settings", leftPane);
+    QGroupBox *controlsBox = new QGroupBox("Calibration Source && Search Settings", leftPane);
     QVBoxLayout *controlsLayout = new QVBoxLayout(controlsBox);
     controlsLayout->setSpacing(6);
     controlsLayout->setContentsMargins(8, 8, 8, 8);
@@ -757,7 +832,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     m_spinFitWidth->setValue(2.5);
     m_spinFitWidth->setFixedWidth(65);
 
-    QPushButton *btnRunAutoTrace = new QPushButton("▶ Auto-Trace & Fit", controlsBox);
+    QPushButton *btnRunAutoTrace = new QPushButton("▶ Auto-Trace && Fit", controlsBox);
     QPushButton *btnViewAllFits = new QPushButton("🔍 All Fits...", controlsBox);
     btnViewAllFits->setToolTip("Open dedicated visual inspection window showing all fitted peaks");
 
@@ -777,6 +852,22 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     row2->addSpacing(4);
     row2->addWidget(btnViewAllFits);
     controlsLayout->addLayout(row2);
+
+    QHBoxLayout *row3 = new QHBoxLayout();
+    QLabel *lblEngine = new QLabel("Fit Engine:", controlsBox);
+    m_comboEngine = new QComboBox(controlsBox);
+    m_comboEngine->addItem("Coupled (Xtrackn boundfit)");
+    m_comboEngine->addItem("Independent peaks");
+    m_comboEngine->setCurrentIndex(0);
+    m_comboEngine->setToolTip(
+        "Coupled: after the peaks are located, one global fit of all peak regions in which the peak\n"
+        "positions follow a shared calibration polynomial and the widths a shared FWHM(E) curve\n"
+        "(legacy Xtrackn boundfit, as used by AR). Strong peaks stabilise weak ones.\n"
+        "Independent: each peak is fitted on its own (Gaussian + linear background).");
+    row3->addWidget(lblEngine);
+    row3->addWidget(m_comboEngine);
+    row3->addStretch(1);
+    controlsLayout->addLayout(row3);
     leftLayout->addWidget(controlsBox);
 
     // Table
@@ -819,7 +910,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
 
     tabTableLayout->addWidget(inspectorBox, 4);
 
-    tabWidget->addTab(tabTable, "📋 Table & Live Inspector");
+    tabWidget->addTab(tabTable, "📋 Table && Live Inspector");
 
     // =========================================================================
     // TAB 2: Multi-Peak Fit Grid (Xtrackn View)
@@ -844,7 +935,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     tabWidget->addTab(tabGrid, "👁 Multi-Peak Fit Grid (Xtrackn View)");
 
     // --- Regression Summary & Order Controls ---
-    QGroupBox *summaryBox = new QGroupBox("Recalibration Results & Polynomial Equation", this);
+    QGroupBox *summaryBox = new QGroupBox("Recalibration Results && Polynomial Equation", this);
     QVBoxLayout *summaryLayout = new QVBoxLayout(summaryBox);
     summaryLayout->setSpacing(5);
     summaryLayout->setContentsMargins(10, 8, 10, 8);
@@ -857,11 +948,19 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
                                 "3rd Order (Cubic: A0, A1, A2, A3)"});
     m_comboPolyOrder->setCurrentIndex(1); // Default to quadratic
 
+    m_chkAllowExact = new QCheckBox("Allow exact fit", summaryBox);
+    m_chkAllowExact->setFont(dlgFont);
+    m_chkAllowExact->setToolTip(
+        "With too few matched peaks the order is lowered to N-2, keeping one point spare so the\n"
+        "RMS residual still checks the fit. Tick to allow order N-1 instead (an exact fit, RMS 0).");
+
     m_lblRmsResidual = new QLabel("RMS Residual: - keV", summaryBox);
     m_lblRmsResidual->setFont(dlgFont);
 
     sumRow1->addWidget(lblOrder);
     sumRow1->addWidget(m_comboPolyOrder);
+    sumRow1->addSpacing(10);
+    sumRow1->addWidget(m_chkAllowExact);
     sumRow1->addSpacing(20);
     sumRow1->addWidget(m_lblRmsResidual);
     sumRow1->addStretch(1);
@@ -909,6 +1008,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     connect(btnViewAllFits, &QPushButton::clicked, this, &TrackFitDialog::onViewAllFitsClicked);
     connect(m_comboPolyOrder, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &TrackFitDialog::onPolyOrderChanged);
+    connect(m_chkAllowExact, &QCheckBox::toggled, this, [this](bool) { onPolyOrderChanged(0); });
     connect(m_tablePeaks, &QTableWidget::itemChanged, this, &TrackFitDialog::onTableItemChanged);
     connect(m_tablePeaks, &QTableWidget::itemSelectionChanged, this, &TrackFitDialog::onTableSelectionChanged);
     connect(m_btnToggleInclude, &QPushButton::clicked, this, &TrackFitDialog::onToggleCurrentInclude);
@@ -916,6 +1016,19 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     connect(btnApplyAll, &QPushButton::clicked, this, &TrackFitDialog::onApplyAllClicked);
     connect(btnSave, &QPushButton::clicked, this, &TrackFitDialog::onSaveClicked);
     connect(btnClose, &QPushButton::clicked, this, &QDialog::accept);
+
+    // Predict channels with the spectrum's own (possibly non-linear) calibration until
+    // the user, or the AK hand-off, sets an explicit gain / offset.
+    m_seedFromHistCalib = (m_activeHist && m_activeHist->IsCalibrated());
+    // Editing either value switches to the linear gain / offset seed and re-predicts channels
+    // (existing fit results are kept).
+    auto onSeedEdited = [this]() {
+        m_seedFromHistCalib = false;
+        for (auto &res : m_peakResults) res.expectedChannel = predictChannel(res.refEnergy);
+        refreshTableDisplay();
+    };
+    connect(m_spinInitGain, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, onSeedEdited);
+    connect(m_spinInitOffset, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, onSeedEdited);
 
     // Initialize presets
     initSourcePresets();
@@ -926,101 +1039,82 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
 //==============================================================================
 void TrackFitDialog::initSourcePresets()
 {
+    // Standard sources from the shared catalog (CalibSources.h), then a trailing "Custom" entry.
     m_comboPreset->blockSignals(true);
-    m_comboPreset->addItem("152Eu (121.8, 244.7, 344.3, 778.9, 964.1, 1112.1, 1408.0 keV)", 0);
-    m_comboPreset->addItem("60Co (1173.24, 1332.51 keV)", 1);
-    m_comboPreset->addItem("137Cs (661.66 keV)", 2);
-    m_comboPreset->addItem("133Ba (81.0, 160.6, 276.4, 302.9, 356.0, 383.9 keV)", 3);
-    m_comboPreset->addItem("22Na (511.01, 1274.55 keV)", 4);
-    m_comboPreset->addItem("56Co (846.8, 1238.3, 1771.4, 2034.8, 2598.5, 3253.4 keV)", 5);
-    m_comboPreset->addItem("226Ra (186.2, 295.2, 351.9, 609.3, 1120.3, 1764.5 keV)", 6);
-    m_comboPreset->addItem("241Am (26.35, 59.54 keV)", 7);
-    m_comboPreset->addItem("Custom / User-Defined...", 8);
-    m_comboPreset->blockSignals(false);
+    const auto &cat = calibSourceCatalog();
+    for (int i = 0; i < static_cast<int>(cat.size()); ++i) {
+        m_comboPreset->addItem(cat[i].label, i);
+    }
+    m_customPresetIndex = m_comboPreset->count();
+    m_comboPreset->addItem("Custom / User-Defined...", m_customPresetIndex);
 
     // Default to 152Eu
-    onSourcePresetChanged(0);
+    const int defaultIdx = std::max(0, findCalibSource("152Eu"));
+    m_comboPreset->setCurrentIndex(defaultIdx);
+    m_comboPreset->blockSignals(false);
+    onSourcePresetChanged(defaultIdx);
 }
 
 //==============================================================================
 // onSourcePresetChanged
 //==============================================================================
+// Loads a catalog source. Primary (strong, isolated) lines are enabled; the
+// remaining lines are listed but unchecked. The Custom entry keeps the current list.
+//==============================================================================
 void TrackFitDialog::onSourcePresetChanged(int index)
 {
-    std::vector<ReferenceGamma> lines;
-    switch (index) {
-        case 0: // 152Eu
-            lines = {
-                {121.78, "152Eu 121.78", true},
-                {244.70, "152Eu 244.70", true},
-                {344.28, "152Eu 344.28", true},
-                {778.90, "152Eu 778.90", true},
-                {867.38, "152Eu 867.38", false},
-                {964.08, "152Eu 964.08", true},
-                {1085.87, "152Eu 1085.87", false},
-                {1112.08, "152Eu 1112.08", true},
-                {1408.01, "152Eu 1408.01", true}
-            };
-            break;
-        case 1: // 60Co
-            lines = {
-                {1173.24, "60Co 1173.24", true},
-                {1332.51, "60Co 1332.51", true}
-            };
-            break;
-        case 2: // 137Cs
-            lines = {
-                {661.66, "137Cs 661.66", true}
-            };
-            break;
-        case 3: // 133Ba
-            lines = {
-                {81.00, "133Ba 81.00", true},
-                {160.61, "133Ba 160.61", true},
-                {223.12, "133Ba 223.12", false},
-                {276.40, "133Ba 276.40", true},
-                {302.86, "133Ba 302.86", true},
-                {356.01, "133Ba 356.01", true},
-                {383.86, "133Ba 383.86", true}
-            };
-            break;
-        case 4: // 22Na
-            lines = {
-                {511.006, "22Na 511.01", true},
-                {1274.545, "22Na 1274.55", true}
-            };
-            break;
-        case 5: // 56Co
-            lines = {
-                {846.77, "56Co 846.77", true},
-                {1037.84, "56Co 1037.84", true},
-                {1238.28, "56Co 1238.28", true},
-                {1771.35, "56Co 1771.35", true},
-                {2034.76, "56Co 2034.76", true},
-                {2598.46, "56Co 2598.46", true},
-                {3253.42, "56Co 3253.42", true}
-            };
-            break;
-        case 6: // 226Ra
-            lines = {
-                {186.21, "226Ra 186.21", true},
-                {295.21, "226Ra 295.21", true},
-                {351.92, "226Ra 351.92", true},
-                {609.31, "226Ra 609.31", true},
-                {1120.29, "226Ra 1120.29", true},
-                {1764.49, "226Ra 1764.49", true}
-            };
-            break;
-        case 7: // 241Am
-            lines = {
-                {26.35, "241Am 26.35", true},
-                {59.54, "241Am 59.54", true}
-            };
-            break;
-        default:
-            return;
-    }
+    const auto &cat = calibSourceCatalog();
+    if (index < 0 || index >= static_cast<int>(cat.size())) return;
 
+    const CalibSource &src = cat[index];
+    std::vector<ReferenceGamma> lines;
+    for (const CalibLine &l : src.lines) {
+        lines.push_back({l.energy, QString("%1 %2").arg(src.name).arg(l.energy, 0, 'f', 2), l.primary, l.uncertainty});
+    }
+    updateReferenceList(lines);
+}
+
+//==============================================================================
+// setInitialCalibration / selectSourceByName / setCustomReferenceEnergies
+//==============================================================================
+// Seeding hooks used by the AK -> DT hand-off. Set the calibration first so the
+// predicted channels shown in the table use it.
+//==============================================================================
+void TrackFitDialog::setInitialCalibration(double offset, double gain)
+{
+    m_seedFromHistCalib = false;
+    m_spinInitOffset->blockSignals(true);
+    m_spinInitGain->blockSignals(true);
+    m_spinInitOffset->setValue(offset);
+    m_spinInitGain->setValue(gain);
+    m_spinInitOffset->blockSignals(false);
+    m_spinInitGain->blockSignals(false);
+    updateReferenceList(m_currentRefLines);
+}
+
+bool TrackFitDialog::selectSourceByName(const QString &name)
+{
+    const int idx = findCalibSource(name);
+    if (idx < 0) return false;
+    if (m_comboPreset->currentIndex() == idx) {
+        onSourcePresetChanged(idx);
+    } else {
+        m_comboPreset->setCurrentIndex(idx);
+    }
+    return true;
+}
+
+void TrackFitDialog::setCustomReferenceEnergies(const std::vector<double> &energies)
+{
+    std::vector<ReferenceGamma> lines;
+    for (double e : energies) {
+        lines.push_back({e, QString("Custom %1").arg(e, 0, 'f', 2), true, 0.0});
+    }
+    std::sort(lines.begin(), lines.end(),
+              [](const ReferenceGamma &a, const ReferenceGamma &b) { return a.energy < b.energy; });
+    m_comboPreset->blockSignals(true);
+    m_comboPreset->setCurrentIndex(m_customPresetIndex);
+    m_comboPreset->blockSignals(false);
     updateReferenceList(lines);
 }
 
@@ -1032,14 +1126,12 @@ void TrackFitDialog::updateReferenceList(const std::vector<ReferenceGamma> &line
     m_currentRefLines = lines;
     m_peakResults.clear();
 
-    const double gain = m_spinInitGain->value();
-    const double offset = m_spinInitOffset->value();
-
     for (const auto &ref : m_currentRefLines) {
         TrackFitPeakResult res;
         res.refEnergy = ref.energy;
+        res.refEnergyErr = ref.uncertainty;
         res.isIncluded = ref.enabled;
-        res.expectedChannel = (gain > 1e-9) ? (ref.energy - offset) / gain : 0.0;
+        res.expectedChannel = predictChannel(ref.energy);
         res.status = "Pending";
         m_peakResults.push_back(res);
     }
@@ -1069,7 +1161,7 @@ void TrackFitDialog::onAddCustomLine()
               [](const ReferenceGamma &a, const ReferenceGamma &b) { return a.energy < b.energy; });
 
     updateReferenceList(m_currentRefLines);
-    m_comboPreset->setCurrentIndex(8); // Custom
+    m_comboPreset->setCurrentIndex(m_customPresetIndex); // Custom
 }
 
 //==============================================================================
@@ -1082,7 +1174,7 @@ void TrackFitDialog::onRemoveSelectedLine()
 
     m_currentRefLines.erase(m_currentRefLines.begin() + row);
     updateReferenceList(m_currentRefLines);
-    m_comboPreset->setCurrentIndex(8); // Custom
+    m_comboPreset->setCurrentIndex(m_customPresetIndex); // Custom
 }
 
 //==============================================================================
@@ -1169,7 +1261,7 @@ void TrackFitDialog::refreshTableDisplay()
         itemStat->setFlags(itemStat->flags() & ~Qt::ItemIsEditable);
         if (res.status.startsWith("✓")) {
             itemStat->setForeground(QColor("#4ec9b0"));
-        } else if (res.status.contains("Low") || res.status.contains("Out")) {
+        } else if (res.status.contains("Low") || res.status.contains("Out") || res.status.contains("Shared")) {
             itemStat->setForeground(QColor("#f48771"));
         }
         m_tablePeaks->setItem(r, 9, itemStat);
@@ -1296,6 +1388,7 @@ void TrackFitDialog::onTileClicked(int peakIndex)
         m_peakResults[peakIndex].status = "✓ Matched";
     }
 
+    refitCoupledAfterEdit();
     performPolynomialFit();
     refreshTableDisplay();
     updateInspectorView(peakIndex);
@@ -1309,14 +1402,19 @@ void TrackFitDialog::onTileClicked(int peakIndex)
 //==============================================================================
 // fitPeakAtChannel
 //==============================================================================
+// Independent fit of one peak (Gaussian + linear background) near expectedCh.
+// expectedCh and every returned position are x-axis coordinates (bin b spans
+// [b-1, b] on a 0..N axis, so its centre is b - 0.5).
+//==============================================================================
 bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, double fitWindowFwhm,
                                       TrackFitPeakResult &outRes)
 {
     if (!m_activeHist) return false;
 
+    const TAxis *ax = m_activeHist->GetXaxis();
     const int nBins = m_activeHist->GetNbinsX();
-    int minScan = std::max(1, static_cast<int>(std::floor(expectedCh - searchTolCh)));
-    int maxScan = std::min(nBins, static_cast<int>(std::ceil(expectedCh + searchTolCh)));
+    const int minScan = std::max(1, ax->FindFixBin(expectedCh - searchTolCh));
+    const int maxScan = std::min(nBins, ax->FindFixBin(expectedCh + searchTolCh));
     if (minScan >= maxScan) return false;
 
     // 1. Locate local maximum bin within search window
@@ -1338,18 +1436,26 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
     double amplitude = maxVal - baseline;
     if (amplitude < 5.0) return false;
 
-    // 2. Define fit boundary around peak
-    double initialSigma = 2.5;
+    // 2. Estimate the peak width from its half-maximum crossings (above the window
+    //    baseline), then size the fit window from it: half-width max(6, 1.5 * FitWidth * sigma).
+    //    For sigma = 2.5 ch this is the historical fixed window.
+    const double peakX = ax->GetBinCenter(peakBin);
+    const double halfMax = baseline + 0.5 * amplitude;
+    int lHm = peakBin, rHm = peakBin;
+    while (lHm > 1 && m_activeHist->GetBinContent(lHm) > halfMax && peakBin - lHm < 200) --lHm;
+    while (rHm < nBins && m_activeHist->GetBinContent(rHm) > halfMax && rHm - peakBin < 200) ++rHm;
+    const double fwhmEst = std::clamp(static_cast<double>(rHm - lHm), 1.5, 120.0) * ax->GetBinWidth(peakBin);
+    double initialSigma = fwhmEst / 2.354820;
     double halfFitWidth = std::max(6.0, fitWindowFwhm * initialSigma * 1.5);
 
-    int xLow = std::max(1, static_cast<int>(std::round(peakBin - halfFitWidth)));
-    int xHigh = std::min(nBins, static_cast<int>(std::round(peakBin + halfFitWidth)));
-    if (xHigh - xLow < 6) return false;
+    const double xLow = std::max(ax->GetXmin(), peakX - halfFitWidth);
+    const double xHigh = std::min(ax->GetXmax(), peakX + halfFitWidth);
+    if (xHigh - xLow < 6.0) return false;
 
     // Display slice: show 3 times more bins in the visual inspection dialog & inspector
     double halfDispWidth = halfFitWidth * 3.0;
-    int dispLow = std::max(1, static_cast<int>(std::round(peakBin - halfDispWidth)));
-    int dispHigh = std::min(nBins, static_cast<int>(std::round(peakBin + halfDispWidth)));
+    int dispLow = std::max(1, ax->FindFixBin(peakX - halfDispWidth));
+    int dispHigh = std::min(nBins, ax->FindFixBin(peakX + halfDispWidth));
 
     outRes.fitStartBin = dispLow;
     outRes.fitEndBin = dispHigh;
@@ -1358,7 +1464,7 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
         outRes.localCounts.push_back(m_activeHist->GetBinContent(b));
     }
 
-    // 3. Construct TF1 Gaussian + linear background centered at peakBin
+    // 3. Construct TF1 Gaussian + linear background centered at the peak bin
     // Formula: [0]*exp(-0.5*((x-[1])/[2])^2) + [3] + [4]*(x-[1])
     // Parameter [3] is the baseline level directly AT centroid [1].
     TF1 gfit("trackfit_gaus", "[0]*exp(-0.5*((x-[1])/[2])^2) + [3] + [4]*(x-[1])", xLow, xHigh);
@@ -1367,13 +1473,11 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
     gfit.SetParameter(0, std::clamp(amplitude, ampLow, ampHigh));
     gfit.SetParLimits(0, ampLow, ampHigh);
 
-    const double meanLow = static_cast<double>(xLow);
-    const double meanHigh = static_cast<double>(xHigh);
-    gfit.SetParameter(1, std::clamp(static_cast<double>(peakBin), meanLow, meanHigh));
-    gfit.SetParLimits(1, meanLow, meanHigh);
+    gfit.SetParameter(1, std::clamp(peakX, xLow, xHigh));
+    gfit.SetParLimits(1, xLow, xHigh);
 
     const double sigLow = 0.2;
-    const double sigHigh = 25.0;
+    const double sigHigh = std::max(25.0, 4.0 * initialSigma);
     gfit.SetParameter(2, std::clamp(initialSigma, sigLow, sigHigh));
     gfit.SetParLimits(2, sigLow, sigHigh);
 
@@ -1392,7 +1496,7 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
         // Fallback to pure Gaussian
         TF1 pureGaus("trackfit_pure_gaus", "gaus", xLow, xHigh);
         pureGaus.SetParameter(0, std::clamp(amplitude, ampLow, ampHigh));
-        pureGaus.SetParameter(1, std::clamp(static_cast<double>(peakBin), meanLow, meanHigh));
+        pureGaus.SetParameter(1, std::clamp(peakX, xLow, xHigh));
         pureGaus.SetParameter(2, std::clamp(initialSigma, sigLow, sigHigh));
         pureGaus.SetParLimits(2, sigLow, sigHigh);
         if (m_activeHist->Fit(&pureGaus, "QRN0") != 0) {
@@ -1428,6 +1532,332 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
 }
 
 //==============================================================================
+// predictChannel
+//==============================================================================
+// Expected x-axis position of a reference line: the spectrum's own calibration
+// (inverted, so quadratic terms count) until an explicit gain / offset is set.
+//==============================================================================
+double TrackFitDialog::predictChannel(double energy) const
+{
+    if (m_seedFromHistCalib && m_activeHist && m_activeHist->IsCalibrated()) {
+        return m_activeHist->EnergyToChannel(energy);
+    }
+    const double gain = m_spinInitGain->value();
+    const double offset = m_spinInitOffset->value();
+    return (gain > 1e-9) ? (energy - offset) / gain : 0.0;
+}
+
+//==============================================================================
+// runTrace
+//==============================================================================
+// Pass 1: fit every enabled line near its predicted channel.
+// Pass 2: re-predict missed lines from a linear fit of the found ones.
+// Then, with the coupled engine, refit all found peaks together (boundfit),
+// and fit the calibration polynomial. No dialogs; returns the matched count
+// and sets `warning` when fewer than 2 peaks were found.
+//==============================================================================
+int TrackFitDialog::runTrace(QString &warning)
+{
+    warning.clear();
+    m_lastCoupled = false;
+    m_coupledFailure.clear();
+    if (!m_activeHist) {
+        warning = "No active spectrum loaded.";
+        return 0;
+    }
+
+    const TAxis *ax = m_activeHist->GetXaxis();
+    const double tolCh = m_spinSearchWindow->value();
+    const double fitWidth = m_spinFitWidth->value();
+
+    auto clearFit = [](TrackFitPeakResult &res) {
+        res.fittedCentroid = 0.0;
+        res.centroidErr = 0.0;
+        res.fwhmChannel = 0.0;
+        res.fwhmEnergy = 0.0;
+        res.netArea = 0.0;
+        res.netAreaErr = 0.0;
+        res.calcEnergy = 0.0;
+        res.residualEnergy = 0.0;
+        res.localCounts.clear();
+    };
+    auto countMatched = [this]() {
+        int n = 0;
+        for (const auto &res : m_peakResults) {
+            if (res.isIncluded && res.fittedCentroid > 0.0) n++;
+        }
+        return n;
+    };
+    // Two lines fitted to the same peak: only the line predicted closer to it keeps the fit.
+    auto resolveSharedPeaks = [&]() {
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (size_t i = 0; i < m_peakResults.size() && !changed; ++i) {
+                auto &a = m_peakResults[i];
+                if (!a.isIncluded || a.fittedCentroid <= 0.0) continue;
+                for (size_t j = i + 1; j < m_peakResults.size(); ++j) {
+                    auto &b = m_peakResults[j];
+                    if (!b.isIncluded || b.fittedCentroid <= 0.0) continue;
+                    const double sep = 0.5 * std::max(a.fwhmChannel, b.fwhmChannel);
+                    if (std::abs(a.fittedCentroid - b.fittedCentroid) >= sep) continue;
+                    auto &loser = (std::abs(a.fittedCentroid - a.expectedChannel) <=
+                                   std::abs(b.fittedCentroid - b.expectedChannel)) ? b : a;
+                    clearFit(loser);
+                    loser.status = "Shared peak";
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    };
+
+    // Pass 1: Search around the predicted channels (highest bin within the window)
+    for (auto &res : m_peakResults) {
+        clearFit(res);
+        res.expectedChannel = predictChannel(res.refEnergy);
+        if (!res.isIncluded) {
+            res.status = "Excluded";
+            continue;
+        }
+        if (res.expectedChannel < ax->GetXmin() || res.expectedChannel > ax->GetXmax()) {
+            res.status = "Out of Range";
+            continue;
+        }
+
+        if (fitPeakAtChannel(res.expectedChannel, tolCh, fitWidth, res)) {
+            res.status = "✓ Matched";
+        } else {
+            clearFit(res);
+            res.status = "Low Counts";
+        }
+    }
+    resolveSharedPeaks();
+
+    // Pass 2: re-predict every line from the peaks found (quadratic with >= 4 of them) and
+    // search again in a narrow window scaled to the peak width. This recovers missed lines
+    // and lines that lost a shared peak, e.g. a weak line next to a strong one.
+    int matchedCount = countMatched();
+    if (matchedCount >= 2) {
+        std::vector<double> chs, ens, fwhms, coeffs;
+        for (const auto &res : m_peakResults) {
+            if (res.isIncluded && res.fittedCentroid > 0.0) {
+                chs.push_back(res.fittedCentroid);
+                ens.push_back(res.refEnergy);
+                fwhms.push_back(res.fwhmChannel);
+            }
+        }
+        const int order = (matchedCount >= 4) ? 2 : 1;
+        if (TrackFitMath::solvePolynomial(chs, ens, order, coeffs) && coeffs[1] > 0.0) {
+            std::nth_element(fwhms.begin(), fwhms.begin() + fwhms.size() / 2, fwhms.end());
+            const double fwhmTyp = fwhms[fwhms.size() / 2];
+            const double pass2Tol = std::min(tolCh, std::max(3.0, 0.75 * fwhmTyp));
+            auto invert = [&](double energy) {
+                double ch = (energy - coeffs[0]) / coeffs[1];
+                for (int it = 0; it < 20; ++it) {
+                    double e = 0.0, de = 0.0, cp = 1.0;
+                    for (int k = 0; k < static_cast<int>(coeffs.size()); ++k) {
+                        e += coeffs[k] * cp;
+                        if (k + 1 < static_cast<int>(coeffs.size())) de += (k + 1) * coeffs[k + 1] * cp;
+                        cp *= ch;
+                    }
+                    if (std::abs(de) < 1e-12) break;
+                    const double step = (e - energy) / de;
+                    ch -= step;
+                    if (std::abs(step) < 1e-6) break;
+                }
+                return ch;
+            };
+
+            for (auto &res : m_peakResults) {
+                if (!res.isIncluded) continue;
+                const double refinedCh = invert(res.refEnergy);
+                if (refinedCh < ax->GetXmin() || refinedCh > ax->GetXmax()) continue;
+                res.expectedChannel = refinedCh;
+                TrackFitPeakResult trial = res;
+                if (fitPeakAtChannel(refinedCh, pass2Tol, fitWidth, trial)) {
+                    res = trial;
+                    res.status = "✓ Matched";
+                }
+            }
+            resolveSharedPeaks();
+            matchedCount = countMatched();
+        }
+    }
+
+    if (matchedCount < 2) {
+        warning = QString("Only %1 peak(s) were successfully matched. At least 2 are required for calibration.\n"
+                          "Try adjusting the Initial Gain or Search Window tolerance.")
+                      .arg(matchedCount);
+        m_engineNote.clear();
+    } else if (m_comboEngine->currentIndex() == 0) {
+        QString note;
+        m_lastCoupled = runCoupledRefit(note);
+        if (m_lastCoupled) {
+            m_engineNote = "coupled fit";
+        } else {
+            m_coupledFailure = note;
+            m_engineNote = "independent fits (coupled fit failed)";
+        }
+    } else {
+        m_engineNote = "independent fits";
+    }
+
+    performPolynomialFit();
+    storeSessionState();
+    return matchedCount;
+}
+
+//==============================================================================
+// runCoupledRefit
+//==============================================================================
+// Legacy Xtrackn boundfit, through the AR engine (RunByRunEngine::fitSpectrumBound):
+// one Poisson-likelihood fit over all found peaks, in which the peak positions
+// follow a shared inverse calibration polynomial, sigma^2 a shared linear
+// function of energy, and each region has a flat (SNIP-shaped) background.
+// Two passes: widths frozen, then released. The results replace the independent
+// fits; on failure they are kept and `note` says why.
+//==============================================================================
+bool TrackFitDialog::runCoupledRefit(QString &note)
+{
+    std::vector<int> idx;
+    for (int i = 0; i < static_cast<int>(m_peakResults.size()); ++i) {
+        const auto &r = m_peakResults[i];
+        if (r.isIncluded && r.fittedCentroid > 0.0 && r.fwhmChannel > 0.0) idx.push_back(i);
+    }
+    if (idx.size() < 2) {
+        note = "fewer than 2 fitted peaks";
+        return false;
+    }
+    if (idx.size() > 32) {
+        note = QString("%1 peaks exceed the coupled fit's limit of 32").arg(idx.size());
+        return false;
+    }
+
+    // The engine works on a plain vector in which element k is centred at k + 0.5.
+    // Convert to / from x-axis coordinates (identical for the usual 0..N unit-width axis).
+    const TAxis *ax = m_activeHist->GetXaxis();
+    const double x0 = ax->GetXmin();
+    const double bw = (ax->GetNbins() > 0) ? (ax->GetXmax() - x0) / ax->GetNbins() : 1.0;
+    auto toVec = [&](double x) { return (x - x0) / bw; };
+    auto toAxis = [&](double c) { return x0 + c * bw; };
+
+    // Linear seed; its gain is the engine's nominal dispersion (the coupled fit
+    // then solves for a relative gain near 1 plus offset / curvature).
+    std::vector<double> chs, ens, lin;
+    double maxFwhm = 0.0;
+    for (int i : idx) {
+        chs.push_back(toVec(m_peakResults[i].fittedCentroid));
+        ens.push_back(m_peakResults[i].refEnergy);
+        maxFwhm = std::max(maxFwhm, m_peakResults[i].fwhmChannel / bw);
+    }
+    if (!TrackFitMath::solvePolynomial(chs, ens, 1, lin) || lin[1] <= 0.0) {
+        note = "could not seed the coupled fit";
+        return false;
+    }
+    const double disp = lin[1];
+    const double maxDrift = std::max(5.0, 2.0 * maxFwhm);
+
+    std::vector<AnchorPeakDef> anchors;
+    std::vector<double> expCh;
+    for (size_t k = 0; k < idx.size(); ++k) {
+        const auto &r = m_peakResults[idx[k]];
+        AnchorPeakDef a;
+        a.physicalEnergy = r.refEnergy;
+        a.energyError = (r.refEnergyErr > 0.0) ? r.refEnergyErr : 0.05;
+        a.initialChannel = chs[k];
+        a.searchWindowCh = std::max(3.0, r.fwhmChannel / bw);
+        a.minCounts = 5.0;
+        a.expectedFwhmCh = std::max(1.0, r.fwhmChannel / bw);
+        anchors.push_back(a);
+        expCh.push_back(chs[k]);
+    }
+
+    // Same order rule as fitCalibration: quadratic needs a spare point unless an exact fit is allowed.
+    const int order = m_comboPolyOrder->currentIndex() + 1;
+    const size_t minForQuadratic = m_chkAllowExact->isChecked() ? 3 : 4;
+    const bool useQuadratic = (order >= 2 && idx.size() >= minForQuadratic);
+
+    RunCalibResult rr;
+    const std::vector<double> spectrum = m_activeHist->GetBinData();
+    const bool ok = RunByRunEngine::fitSpectrumBound(spectrum, anchors, expCh, expCh, useQuadratic,
+                                                     disp, maxDrift, 1e9, rr);
+    if (!ok || rr.fittedAnchors.size() != anchors.size()) {
+        note = rr.failureReason.isEmpty() ? QString("coupled fit did not converge") : rr.failureReason;
+        return false;
+    }
+    for (const auto &fa : rr.fittedAnchors) {
+        if (fa.centroidCh <= 0.0 || fa.fwhmCh <= 0.0) {
+            note = "coupled fit returned an empty peak";
+            return false;
+        }
+    }
+
+    for (size_t k = 0; k < idx.size(); ++k) {
+        auto &r = m_peakResults[idx[k]];
+        const FittedAnchor &fa = rr.fittedAnchors[k];
+        r.fittedCentroid = toAxis(fa.centroidCh);
+        r.centroidErr = fa.centroidErrCh * bw;
+        r.fwhmChannel = fa.fwhmCh * bw;
+        r.netArea = fa.area;
+        r.netAreaErr = std::sqrt(std::max(1.0, fa.area + 2.0 * fa.background * fa.fwhmCh));
+        r.fitAmplitude = fa.amplitude;
+        r.fitSigma = r.fwhmChannel / 2.354820;
+        r.fitBaselineOffset = fa.background;
+        r.fitBaselineSlope = 0.0;
+        r.status = "✓ Matched";
+    }
+    return true;
+}
+
+//==============================================================================
+// refitCoupledAfterEdit
+//==============================================================================
+// After a peak is included / excluded or the order changes, redoes the coupled
+// fit over the peaks now included (seeded by their current centroids), so the
+// shared position and width model no longer feels an excluded line. Only when
+// the Coupled engine is selected and a trace has produced fits.
+//==============================================================================
+void TrackFitDialog::refitCoupledAfterEdit()
+{
+    if (m_comboEngine->currentIndex() != 0 || m_engineNote.isEmpty()) return;
+    QString note;
+    m_lastCoupled = runCoupledRefit(note);
+    if (m_lastCoupled) {
+        m_coupledFailure.clear();
+        m_engineNote = "coupled fit";
+    } else {
+        m_coupledFailure = note;
+        m_engineNote = "coupled refit failed; previous fits kept";
+        CommandPrompt::logWarning("DT", QString("Coupled refit failed (%1); keeping the previous peak fits.").arg(note));
+    }
+}
+
+//==============================================================================
+// storeSessionState
+//==============================================================================
+// Records the reference list (with the current include flags) and the trace
+// settings, so AT can repeat this refit without a dialog (see CalibSources.h).
+//==============================================================================
+void TrackFitDialog::storeSessionState() const
+{
+    CalibSession &session = calibSession();
+    session.lines.clear();
+    for (size_t i = 0; i < m_currentRefLines.size(); ++i) {
+        const bool enabled = (i < m_peakResults.size()) ? m_peakResults[i].isIncluded : m_currentRefLines[i].enabled;
+        session.lines.push_back({m_currentRefLines[i].energy, m_currentRefLines[i].uncertainty, enabled});
+    }
+    const int idx = m_comboPreset->currentIndex();
+    const auto &cat = calibSourceCatalog();
+    session.sourceName = (idx >= 0 && idx < m_customPresetIndex && idx < static_cast<int>(cat.size()))
+                         ? cat[idx].name : QString();
+    session.searchWindow = m_spinSearchWindow->value();
+    session.fitWidth = m_spinFitWidth->value();
+    session.polyOrder = m_comboPolyOrder->currentIndex() + 1;
+    session.coupledFit = (m_comboEngine->currentIndex() == 0);
+}
+
+//==============================================================================
 // onAutoTraceClicked
 //==============================================================================
 void TrackFitDialog::onAutoTraceClicked()
@@ -1437,89 +1867,20 @@ void TrackFitDialog::onAutoTraceClicked()
         return;
     }
 
-    const double initGain = m_spinInitGain->value();
-    const double initOffset = m_spinInitOffset->value();
-    const double tolCh = m_spinSearchWindow->value();
-    const double fitWidth = m_spinFitWidth->value();
+    QString warning;
+    const int matchedCount = runTrace(warning);
 
-    int matchedCount = 0;
-
-    // Pass 1: Search using initial gain & offset
-    for (auto &res : m_peakResults) {
-        if (!res.isIncluded) {
-            res.status = "Excluded";
-            continue;
-        }
-
-        res.expectedChannel = (initGain > 1e-9) ? (res.refEnergy - initOffset) / initGain : 0.0;
-        if (res.expectedChannel < 1.0 || res.expectedChannel > m_activeHist->GetNbinsX()) {
-            res.status = "Out of Range";
-            res.fittedCentroid = 0.0;
-            res.localCounts.clear();
-            continue;
-        }
-
-        if (fitPeakAtChannel(res.expectedChannel, tolCh, fitWidth, res)) {
-            res.status = "✓ Matched";
-            matchedCount++;
-        } else {
-            res.fittedCentroid = 0.0;
-            res.centroidErr = 0.0;
-            res.fwhmChannel = 0.0;
-            res.netArea = 0.0;
-            res.status = "Low Counts";
-        }
-    }
-
-    // Pass 2: Iterative Trajectory Refinement if at least 2 peaks matched
-    if (matchedCount >= 2) {
-        double sumC = 0.0, sumE = 0.0, sumCC = 0.0, sumCE = 0.0;
-        int mN = 0;
-        for (const auto &res : m_peakResults) {
-            if (res.isIncluded && res.fittedCentroid > 0.0) {
-                sumC += res.fittedCentroid;
-                sumE += res.refEnergy;
-                sumCC += res.fittedCentroid * res.fittedCentroid;
-                sumCE += res.fittedCentroid * res.refEnergy;
-                mN++;
-            }
-        }
-        double denom = mN * sumCC - sumC * sumC;
-        if (std::abs(denom) > 1e-9) {
-            double refinedGain = (mN * sumCE - sumC * sumE) / denom;
-            double refinedOffset = (sumE - refinedGain * sumC) / mN;
-
-            if (refinedGain > 0.01) {
-                // Re-predict and fit any missed peaks with refined gain & offset
-                for (auto &res : m_peakResults) {
-                    if (!res.isIncluded) continue;
-                    double refinedCh = (res.refEnergy - refinedOffset) / refinedGain;
-                    if (refinedCh >= 1.0 && refinedCh <= m_activeHist->GetNbinsX()) {
-                        res.expectedChannel = refinedCh;
-                        if (res.fittedCentroid <= 0.0) {
-                            double pass2Tol = std::min(tolCh, 18.0);
-                            if (fitPeakAtChannel(refinedCh, pass2Tol, fitWidth, res)) {
-                                res.status = "✓ Matched";
-                                matchedCount++;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (matchedCount < 2) {
-        QMessageBox::warning(this, "AutoTrace",
-            QString("Only %1 peak(s) were successfully matched. At least 2 are required for calibration.\n"
-                    "Try adjusting the Initial Gain or Search Window tolerance.")
-                .arg(matchedCount));
-    }
-
-    performPolynomialFit();
     refreshTableDisplay();
     refreshGridTiles();
     updateInspectorView(m_selectedPeakIndex);
+
+    if (!m_coupledFailure.isEmpty()) {
+        CommandPrompt::logWarning("DT", QString("Coupled fit failed (%1); using independent peak fits.")
+                                            .arg(m_coupledFailure));
+    }
+    if (!warning.isEmpty()) {
+        QMessageBox::warning(this, "AutoTrace", warning);
+    }
 
     // Automatically pop up the dedicated All-Fits Visual Inspection Dialog!
     if (matchedCount > 0) {
@@ -1528,15 +1889,75 @@ void TrackFitDialog::onAutoTraceClicked()
 }
 
 //==============================================================================
+// setReferenceLines / setTraceSettings / runAutomatic (AT)
+//==============================================================================
+void TrackFitDialog::setReferenceLines(const std::vector<ReferenceGamma> &lines, const QString &sourceName)
+{
+    const int idx = sourceName.isEmpty() ? -1 : findCalibSource(sourceName);
+    m_comboPreset->blockSignals(true);
+    m_comboPreset->setCurrentIndex(idx >= 0 ? idx : m_customPresetIndex);
+    m_comboPreset->blockSignals(false);
+    updateReferenceList(lines);
+}
+
+void TrackFitDialog::setTraceSettings(int searchWindow, double fitWidth, int polyOrder, bool coupledFit)
+{
+    m_spinSearchWindow->setValue(searchWindow);
+    m_spinFitWidth->setValue(fitWidth);
+    m_comboPolyOrder->blockSignals(true);
+    m_comboPolyOrder->setCurrentIndex(std::clamp(polyOrder, 1, 3) - 1);
+    m_comboPolyOrder->blockSignals(false);
+    m_comboEngine->setCurrentIndex(coupledFit ? 0 : 1);
+}
+
+TrackFitAutoResult TrackFitDialog::runAutomatic()
+{
+    TrackFitAutoResult out;
+    for (const auto &r : m_peakResults) {
+        if (r.isIncluded) out.requested++;
+    }
+
+    QString warning;
+    out.matched = runTrace(warning);
+    out.engine = m_lastCoupled ? "coupled" : "independent";
+    out.note = m_coupledFailure;
+
+    if (!m_fitSuccess || m_calibCoeffs.empty()) {
+        out.error = warning.isEmpty() ? QString("calibration polynomial fit failed") : warning.section('\n', 0, 0);
+        return out;
+    }
+    for (const auto &r : m_peakResults) {
+        if (r.isIncluded && r.fittedCentroid > 0.0) out.used++;
+    }
+    out.order = static_cast<int>(m_calibCoeffs.size()) - 1;
+    out.rmsKeV = m_rmsResidualKeV;
+    out.coeffs = m_calibCoeffs;
+
+    if (!applyToActiveSpectrum(false)) {
+        out.error = "could not apply the calibration";
+        return out;
+    }
+    out.ok = true;
+    return out;
+}
+
+//==============================================================================
 // onViewAllFitsClicked
 //==============================================================================
 void TrackFitDialog::onViewAllFitsClicked()
 {
     int polyOrder = m_comboPolyOrder->currentIndex() + 1;
-    TrackFitInspectionDialog dlg(m_peakResults, polyOrder, this);
-    if (dlg.exec() == QDialog::Accepted) {
+    TrackFitInspectionDialog dlg(m_peakResults, polyOrder, m_chkAllowExact->isChecked(), this);
+    const bool accepted = (dlg.exec() == QDialog::Accepted);
+    {
+        // Take over the include flags and order; the order change must not trigger
+        // a second coupled refit before the include flags are in place.
+        QSignalBlocker block(m_comboPolyOrder);
         m_peakResults = dlg.getResults();
         m_comboPolyOrder->setCurrentIndex(dlg.getPolyOrder() - 1);
+    }
+    refitCoupledAfterEdit();
+    if (accepted) {
         performPolynomialFit();
         refreshTableDisplay();
         refreshGridTiles();
@@ -1546,8 +1967,6 @@ void TrackFitDialog::onViewAllFitsClicked()
             onApplyActiveClicked();
         }
     } else {
-        m_peakResults = dlg.getResults();
-        m_comboPolyOrder->setCurrentIndex(dlg.getPolyOrder() - 1);
         performPolynomialFit();
         refreshTableDisplay();
         refreshGridTiles();
@@ -1560,19 +1979,14 @@ void TrackFitDialog::onViewAllFitsClicked()
 //==============================================================================
 void TrackFitDialog::performPolynomialFit()
 {
-    std::vector<double> chs, ens;
-    for (const auto &res : m_peakResults) {
-        if (res.isIncluded && res.fittedCentroid > 0.0 && res.refEnergy > 0.0) {
-            chs.push_back(res.fittedCentroid);
-            ens.push_back(res.refEnergy);
-        }
-    }
-
-    const int N = static_cast<int>(chs.size());
     const int reqOrder = m_comboPolyOrder->currentIndex() + 1; // 1, 2, or 3
-    const int order = std::min(reqOrder, std::max(1, N - 1));
+    int N = 0;
+    int order = 1;
+    const bool allowExact = m_chkAllowExact->isChecked();
+    const bool ok = TrackFitMath::fitCalibration(m_peakResults, reqOrder, m_calibCoeffs, N, order, allowExact);
 
     if (N < 2) {
+        m_calibCoeffs.clear();
         m_lblEquation->setText("<b>Energy Calibration:</b> <i>Need at least 2 valid matched peaks.</i>");
         m_lblRmsResidual->setText("RMS Residual: -");
         m_lblFwhmEquation->setText("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = -</i>");
@@ -1580,8 +1994,11 @@ void TrackFitDialog::performPolynomialFit()
         return;
     }
 
-    if (!TrackFitMath::solvePolynomial(chs, ens, order, m_calibCoeffs)) {
+    if (!ok) {
+        m_calibCoeffs.clear();
         m_lblEquation->setText("<span style='color:#f48771;'>Fit Error: Singular matrix.</span>");
+        m_lblRmsResidual->setText("RMS Residual: -");
+        m_lblFwhmEquation->setText("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = -</i>");
         m_fitSuccess = false;
         return;
     }
@@ -1590,8 +2007,11 @@ void TrackFitDialog::performPolynomialFit()
     TrackFitMath::evaluateResiduals(m_peakResults, m_calibCoeffs, m_rmsResidualKeV);
     TrackFitMath::fitFwhmRelation(m_peakResults, m_fwhmIntercept, m_fwhmSlope);
 
-    m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, order, N));
-    m_lblRmsResidual->setText(QString("RMS Residual: %1 keV").arg(m_rmsResidualKeV, 0, 'f', 4));
+    m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, order, N) +
+                           TrackFitMath::orderNote(reqOrder, order, N, allowExact));
+    QString rmsText = QString("RMS Residual: %1 keV").arg(m_rmsResidualKeV, 0, 'f', 4);
+    if (!m_engineNote.isEmpty()) rmsText += QString(" &nbsp;(%1)").arg(m_engineNote);
+    m_lblRmsResidual->setText(rmsText);
     m_lblFwhmEquation->setText(
         QString("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
             .arg(m_fwhmIntercept, 0, 'f', 3).arg(m_fwhmSlope, 0, 'g', 4));
@@ -1602,6 +2022,7 @@ void TrackFitDialog::performPolynomialFit()
 //==============================================================================
 void TrackFitDialog::onPolyOrderChanged(int)
 {
+    refitCoupledAfterEdit();   // the coupled fit's position model follows the order
     performPolynomialFit();
     refreshTableDisplay();
     refreshGridTiles();
@@ -1625,6 +2046,7 @@ void TrackFitDialog::onTableItemChanged(QTableWidgetItem *item)
         m_peakResults[row].status = "✓ Matched";
     }
 
+    refitCoupledAfterEdit();
     performPolynomialFit();
     refreshTableDisplay();
     refreshGridTiles();
@@ -1636,9 +2058,15 @@ void TrackFitDialog::onTableItemChanged(QTableWidgetItem *item)
 //==============================================================================
 void TrackFitDialog::onApplyActiveClicked()
 {
-    if (!m_fitSuccess || m_calibCoeffs.empty()) {
+    if (!applyToActiveSpectrum()) {
         QMessageBox::warning(this, "Apply Calibration", "No valid calibration parameters available to apply.");
-        return;
+    }
+}
+
+bool TrackFitDialog::applyToActiveSpectrum(bool logMessage)
+{
+    if (!m_fitSuccess || m_calibCoeffs.empty() || !m_activeHist) {
+        return false;
     }
 
     CalibSegment seg;
@@ -1654,10 +2082,13 @@ void TrackFitDialog::onApplyActiveClicked()
     m_mainCanvas->updateAxisStatusLabels();
     m_mainCanvas->getRootCanvas()->getCanvas()->Update();
 
-    QString logMsg = QString("AutoTrace / TrackFit recalibration applied to pad (%1, %2): RMS error = %3 keV\n")
-                         .arg(sel_i).arg(sel_j).arg(m_rmsResidualKeV, 0, 'f', 4);
-    CommandPrompt::getInstance()->appendPlainText(logMsg);
-    std::cout << logMsg.toStdString();
+    if (logMessage) {
+        QString logMsg = QString("AutoTrace / TrackFit recalibration applied to pad (%1, %2): RMS error = %3 keV\n")
+                             .arg(sel_i).arg(sel_j).arg(m_rmsResidualKeV, 0, 'f', 4);
+        CommandPrompt::getInstance()->appendPlainText(logMsg);
+        std::cout << logMsg.toStdString();
+    }
+    return true;
 }
 
 //==============================================================================

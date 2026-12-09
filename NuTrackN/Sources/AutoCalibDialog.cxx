@@ -3,6 +3,7 @@
 #include "PeakFit.h"
 #include "tracknhistogram.h"
 #include "Design.h"
+#include "CalibSources.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -21,6 +22,8 @@
 #include <QMessageBox>
 #include <QFile>
 #include <QTextStream>
+#include <QSettings>
+#include <QFileInfo>
 #include "NuFileDialog.h"
 #include <algorithm>
 #include <cmath>
@@ -36,52 +39,74 @@ AutoCalibDialog::AutoCalibDialog(QMainCanvas *mainCanvas, QWidget *parent)
 
     initIsotopes();
     setupUI();
+    loadReferenceSettings();
+}
+
+//==============================================================================
+// loadReferenceSettings / saveReferenceSettings
+//==============================================================================
+// The reference-energy inputs (chosen standard source, manual energy list, energy
+// file, and which of the three is selected) persist across dialog openings and
+// application restarts. They are saved whenever a search is run.
+//==============================================================================
+void AutoCalibDialog::loadReferenceSettings()
+{
+    QSettings settings("NuGASP", "NuTrackN");
+    settings.beginGroup("AutoCalib");
+
+    const QString sourceName = settings.value("sourceName").toString();
+    for (int i = 0; i < static_cast<int>(m_isotopes.size()); ++i) {
+        if (m_isotopes[i].sourceName == sourceName) {
+            m_comboSources->setCurrentIndex(i);
+            break;
+        }
+    }
+    m_editManualEnergies->setText(settings.value("manualEnergies").toString());
+    m_editFilePath->setText(settings.value("energyFile").toString());
+
+    const QString mode = settings.value("mode", "source").toString();
+    if (mode == "manual") {
+        m_radioManual->setChecked(true);
+    } else if (mode == "file") {
+        m_radioFile->setChecked(true);
+    } else {
+        m_radioSource->setChecked(true);
+    }
+    settings.endGroup();
+    onSourceTypeChanged();
+}
+
+void AutoCalibDialog::saveReferenceSettings() const
+{
+    QSettings settings("NuGASP", "NuTrackN");
+    settings.beginGroup("AutoCalib");
+    const int idx = m_comboSources->currentIndex();
+    if (idx >= 0 && idx < static_cast<int>(m_isotopes.size())) {
+        settings.setValue("sourceName", m_isotopes[idx].sourceName);
+    }
+    settings.setValue("manualEnergies", m_editManualEnergies->text());
+    settings.setValue("energyFile", m_editFilePath->text());
+    settings.setValue("mode", m_radioManual->isChecked() ? "manual"
+                            : m_radioFile->isChecked() ? "file" : "source");
+    settings.endGroup();
 }
 
 void AutoCalibDialog::initIsotopes()
 {
-    // Standard multi-line calibration sources (line selection from the legacy Xtrackn catalog; 1-line 137Cs omitted since >=2 lines are required)
-    // Energies and uncertainties from NNDC NuDat 3 (ENSDF), retrieved 2026-12-09.
-    // 226Ra entry uses the 226Ra line plus its in-equilibrium daughters 214Pb and 214Bi.
-    // 22Na 511 keV is annihilation radiation (electron rest energy), not an ENSDF gamma line.
-    m_isotopes = {
-        { "60Co  (1173.2, 1332.5 keV)",
-          { 1173.228, 1332.492 }, { 0.003, 0.004 } },
-
-        { "152Eu (121.8, 244.7, 344.3, 778.9, 964.1, 1112.1, 1408.0 keV)",
-          { 121.7817, 244.6974, 344.2785, 411.1165, 443.9606, 778.9045, 867.380, 964.057, 1085.837, 1089.737, 1112.076, 1299.142, 1408.013 },
-          { 0.0003, 0.0008, 0.0012, 0.0012, 0.0016, 0.0024, 0.003, 0.005, 0.010, 0.005, 0.003, 0.008, 0.003 } },
-
-        // 79.6 keV omitted: weak (~2.6%) and unresolved from the strong 81.0 keV line, so the
-        // peak search finds a single 81.0 keV peak that 79.6 keV could otherwise claim.
-        { "133Ba (53.2, 81.0, 160.6, 223.2, 276.4, 302.9, 356.0, 383.8 keV)",
-          { 53.1622, 80.9979, 160.6120, 223.2368, 276.3989, 302.8508, 356.0129, 383.8485 },
-          { 0.0006, 0.0011, 0.0016, 0.0013, 0.0012, 0.0005, 0.0007, 0.0012 } },
-
-        { "88Y   (898.0, 1836.1, 2734.0 keV)",
-          { 898.042, 1836.063, 2734.0 }, { 0.003, 0.012, 0.5 } },
-
-        { "22Na  (511.0, 1274.5 keV)",
-          { 510.999, 1274.537 }, { 0.001, 0.007 } },
-
-        { "56Co  (846.8, 1238.3, ..., 3548.1 keV)",
-          { 846.770, 977.372, 1037.843, 1175.101, 1238.288, 1360.212, 1771.357, 2015.215, 2034.791, 2598.500, 3009.645, 3202.029, 3253.503, 3273.079, 3451.232, 3548.05 },
-          { 0.002, 0.005, 0.004, 0.004, 0.003, 0.004, 0.004, 0.005, 0.005, 0.004, 0.004, 0.008, 0.004, 0.004, 0.004, 0.06 } },
-
-        { "57Co  (14.4, 122.1, 136.5 keV)",
-          { 14.4129, 122.06065, 136.47356 }, { 0.0006, 0.00012, 0.00029 } },
-
-        { "134Cs (475.4, 563.2, 569.3, 604.7, 795.9, 802.0, 1038.6, 1168.0, 1365.2 keV)",
-          { 475.365, 563.246, 569.331, 604.721, 795.864, 801.953, 1038.610, 1167.968, 1365.185 },
-          { 0.002, 0.005, 0.003, 0.002, 0.004, 0.004, 0.007, 0.005, 0.007 } },
-
-        { "226Ra (186.2, 242.0, 295.2, 351.9, 609.3, ..., 2447.7 keV)",
-          { 186.211, 241.995, 295.224, 351.9320, 609.321, 768.360, 934.056, 1120.294, 1238.122, 1377.669, 1509.211, 1729.595, 1764.491, 1847.433, 2118.513, 2204.10, 2447.69 },
-          { 0.013, 0.004, 0.002, 0.0021, 0.007, 0.007, 0.008, 0.006, 0.010, 0.012, 0.010, 0.015, 0.014, 0.017, 0.025, 0.04, 0.03 } },
-
-        { "241Am (26.3, 59.5 keV)",
-          { 26.3446, 59.5409 }, { 0.0002, 0.0001 } }
-    };
+    // Standard sources from the shared catalog (CalibSources.h). Single-line sources
+    // (137Cs) are skipped: pattern matching needs at least two lines.
+    m_isotopes.clear();
+    for (const CalibSource &src : calibSourceCatalog()) {
+        if (src.lines.size() < 2) continue;
+        StandardIsotope iso;
+        iso.sourceName = src.name;
+        iso.name = src.label;
+        for (const CalibLine &l : src.lines) {
+            iso.energies.push_back(l.energy);
+            iso.errors.push_back(l.uncertainty);
+        }
+        m_isotopes.push_back(iso);
+    }
 }
 
 void AutoCalibDialog::setupUI()
@@ -222,16 +247,43 @@ void AutoCalibDialog::setupUI()
     m_btnApply->setEnabled(false);
     connect(m_btnApply, &QPushButton::clicked, this, &AutoCalibDialog::applyCalibration);
 
+    m_btnRefine = new QPushButton(tr("Refine in DT..."), this);
+    m_btnRefine->setFont(dlgFont);
+    m_btnRefine->setEnabled(false);
+    m_btnRefine->setToolTip(tr("Open AutoTrace / TrackFit (DT) seeded with this calibration to refine it "
+                               "with fitted peak centroids and higher polynomial orders"));
+    connect(m_btnRefine, &QPushButton::clicked, this, &AutoCalibDialog::requestRefineInDT);
+
     QPushButton *btnClose = new QPushButton(tr("Close"), this);
     btnClose->setFont(dlgFont);
     connect(btnClose, &QPushButton::clicked, this, &QDialog::reject);
 
     btnLayout->addStretch(1);
+    btnLayout->addWidget(m_btnRefine);
     btnLayout->addWidget(m_btnApply);
     btnLayout->addWidget(btnClose);
     mainLayout->addLayout(btnLayout);
 
     onSourceTypeChanged();
+
+    // Any change of input makes the previewed result stale
+    connect(m_radioSource, &QRadioButton::toggled, this, &AutoCalibDialog::invalidateResult);
+    connect(m_radioManual, &QRadioButton::toggled, this, &AutoCalibDialog::invalidateResult);
+    connect(m_comboSources, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AutoCalibDialog::invalidateResult);
+    connect(m_editManualEnergies, &QLineEdit::textChanged, this, &AutoCalibDialog::invalidateResult);
+    connect(m_editFilePath, &QLineEdit::textChanged, this, &AutoCalibDialog::invalidateResult);
+    for (QDoubleSpinBox *spin : {m_spinMinSlope, m_spinMaxSlope, m_spinMaxOffset, m_spinSigma, m_spinThreshold}) {
+        connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AutoCalibDialog::invalidateResult);
+    }
+}
+
+void AutoCalibDialog::invalidateResult()
+{
+    if (!m_btnApply->isEnabled() && !m_btnRefine->isEnabled()) return;
+    m_btnApply->setEnabled(false);
+    m_btnRefine->setEnabled(false);
+    m_lblResultStatus->setStyleSheet(QString());
+    m_lblResultStatus->setText(tr("Settings changed: click Search & Match Peaks again."));
 }
 
 void AutoCalibDialog::onSourceTypeChanged()
@@ -245,7 +297,9 @@ void AutoCalibDialog::onBrowseFile()
 {
     QString remotePath;
     bool isRemote = false;
-    QString fileName = NuFileDialog::getOpenFileName(this, tr("Select Energy Reference File"), "",
+    const QString startDir = m_editFilePath->text().isEmpty()
+        ? QString() : QFileInfo(m_editFilePath->text()).absolutePath();
+    QString fileName = NuFileDialog::getOpenFileName(this, tr("Select Energy Reference File"), startDir,
         tr("Text Files (*.txt *.dat *.ener);;All Files (*)"), nullptr, &remotePath, &isRemote);
     if (!fileName.isEmpty()) {
         m_editFilePath->setText(fileName);
@@ -296,47 +350,46 @@ std::vector<double> AutoCalibDialog::getSelectedReferenceEnergies() const
     return energies;
 }
 
-void AutoCalibDialog::runSearchAndMatch()
+//==============================================================================
+// matchPeaks (static)
+//==============================================================================
+// Legacy autoECALIBRATION: TSpectrum peak search, then every pair of reference
+// lines is anchored on every pair of peaks whose spacing gives a slope inside
+// [minSlope, maxSlope]; the trial matching the most lines wins, and a linear
+// least-squares fit over its matched pairs gives the calibration.
+//==============================================================================
+bool AutoCalibDialog::matchPeaks(TracknHistogram *hist, const AutoCalibParams &params, AutoCalibMatch &out)
 {
-    if (!m_mainCanvas) return;
-    TracknHistogram *hist = m_mainCanvas->getActiveTracknHistogram();
+    out = AutoCalibMatch();
     if (!hist) {
-        QMessageBox::warning(this, tr("Error"), tr("No active histogram found."));
-        return;
+        out.error = tr("No active histogram found.");
+        return false;
     }
-
-    std::vector<double> refEnergies = getSelectedReferenceEnergies();
+    const std::vector<double> &refEnergies = params.energies;
     if (refEnergies.size() < 2) {
-        QMessageBox::warning(this, tr("Reference Energies"),
-            tr("At least 2 reference energies are required for calibration."));
-        return;
+        out.error = tr("At least 2 reference energies are required for calibration.");
+        return false;
+    }
+    const double k1Min = params.minSlope;
+    const double k1Max = params.maxSlope;
+    const double k0Max = params.maxOffset;
+    if (k1Min > k1Max) {
+        out.error = tr("Min Slope (%1 keV/ch) is larger than Max Slope (%2 keV/ch).")
+            .arg(k1Min, 0, 'f', 3).arg(k1Max, 0, 'f', 3);
+        return false;
     }
 
-    const double sigma     = m_spinSigma->value();
-    const double threshold = m_spinThreshold->value() / 100.0;
+    const double sigma = std::max(1.0, params.peakSigma);   // TSpectrum::Search rejects sigma < 1
 
     // 1. Peak search matching Xtrackn peaksearch(0)
-    std::vector<DetectedPeak> detected = findPeaksWithTSpectrum(hist, sigma, threshold, false);
+    std::vector<DetectedPeak> detected = findPeaksWithTSpectrum(hist, sigma, params.peakThreshold, false);
     if (detected.size() < 2) {
-        m_lblResultStatus->setText(tr("Insufficient peaks detected (< 2). Try lowering threshold or adjusting sigma."));
-        m_btnApply->setEnabled(false);
-        return;
+        out.error = tr("Insufficient peaks detected (< 2). Try lowering threshold or adjusting sigma.");
+        return false;
     }
-
-    // Sort detected peaks by channel
     std::sort(detected.begin(), detected.end(), [](const DetectedPeak &a, const DetectedPeak &b) {
         return a.channel < b.channel;
     });
-
-    const double k1Min   = m_spinMinSlope->value();
-    const double k1Max   = m_spinMaxSlope->value();
-    const double k0Max   = m_spinMaxOffset->value();
-    if (k1Min > k1Max) {
-        m_lblResultStatus->setText(tr("Min Slope (%1 keV/ch) is larger than Max Slope (%2 keV/ch).")
-            .arg(k1Min, 0, 'f', 3).arg(k1Max, 0, 'f', 3));
-        m_btnApply->setEnabled(false);
-        return;
-    }
 
     const std::size_t nRene  = refEnergies.size();
     const std::size_t nPeaks = detected.size();
@@ -346,6 +399,7 @@ void AutoCalibDialog::runSearchAndMatch()
 
     // Channel tolerance for associating a reference line with a detected peak
     const double matchTol = std::max(3.0, sigma * 2.0);
+    out.matchTolCh = matchTol;
 
     // Scores a trial calibration E = a0 + a1*ch. Every (reference, peak) pair within matchTol is
     // collected (peaks located by binary search on the sorted channels), then pairs are assigned
@@ -358,7 +412,7 @@ void AutoCalibDialog::runSearchAndMatch()
     };
     std::vector<std::tuple<double, int, int>> candPairs; // <|diff|, reneIdx, peakIdx>
     std::vector<char> peakUsed(nPeaks), refUsed(nRene);
-    auto scoreTrial = [&](double a0, double a1, TrialScore &out) {
+    auto scoreTrial = [&](double a0, double a1, TrialScore &res) {
         candPairs.clear();
         for (std::size_t r = 0; r < nRene; ++r) {
             const double expCh = (refEnergies[r] - a0) / a1;
@@ -371,10 +425,10 @@ void AutoCalibDialog::runSearchAndMatch()
         std::sort(candPairs.begin(), candPairs.end());
         std::fill(peakUsed.begin(), peakUsed.end(), 0);
         std::fill(refUsed.begin(), refUsed.end(), 0);
-        out.nFound = 0;
-        out.sumHeight = 0.0;
-        out.sumSqChErr = 0.0;
-        out.matches.clear();
+        res.nFound = 0;
+        res.sumHeight = 0.0;
+        res.sumSqChErr = 0.0;
+        res.matches.clear();
         for (const auto &cp : candPairs) {
             const double diff = std::get<0>(cp);
             const int r = std::get<1>(cp);
@@ -382,80 +436,111 @@ void AutoCalibDialog::runSearchAndMatch()
             if (refUsed[r] || peakUsed[p]) continue;
             refUsed[r] = 1;
             peakUsed[p] = 1;
-            out.nFound++;
-            out.sumHeight += detected[p].height;
-            out.sumSqChErr += diff * diff;
-            out.matches.push_back({p, r});
+            res.nFound++;
+            res.sumHeight += detected[p].height;
+            res.sumSqChErr += diff * diff;
+            res.matches.push_back({p, r});
         }
     };
 
     // 2. Combinatorial point matching: every pair of reference lines (i1 < i2) is anchored on
     //    every pair of peaks (j1 < j2) whose spacing yields a slope inside [k1Min, k1Max].
     //    The admissible j2 range is found by binary search, so impossible pairs are never scored.
-    int maxFound = 0;
-    double bestA0 = 0.0;
-    double bestA1 = 1.0;
-    double bestSumHeight = -1.0;
-    double bestRmsCh = 1e18;
-    std::vector<std::pair<int, int>> bestMatches; // <peakIdx, reneIdx>
+    //    The search runs twice: first for the best trial, then for the best trial that is
+    //    clearly different from it (its runner-up), which measures how unambiguous the match is.
+    struct Best {
+        int maxFound = 0;
+        double a0 = 0.0;
+        double a1 = 1.0;
+        double sumHeight = -1.0;
+        double rmsCh = 1e18;
+        std::vector<std::pair<int, int>> matches; // <peakIdx, reneIdx>
+    };
+    // A trial is a different calibration from the winner when it shares at most one
+    // (peak, line) pair with it: two shared pairs already fix the same straight line.
+    auto sharesTwoPairs = [](const std::vector<std::pair<int, int>> &a,
+                             const std::vector<std::pair<int, int>> &b) {
+        int shared = 0;
+        for (const auto &x : a) {
+            if (std::find(b.begin(), b.end(), x) != b.end() && ++shared >= 2) return true;
+        }
+        return false;
+    };
     TrialScore trial;
+    auto search = [&](const Best *exclude) {
+        Best best;
+        for (std::size_t i1 = 0; i1 + 1 < nRene; ++i1) {
+            for (std::size_t i2 = i1 + 1; i2 < nRene; ++i2) {
+                const double dE = refEnergies[i2] - refEnergies[i1];
+                if (dE <= 0.0) continue;
+                for (std::size_t j1 = 0; j1 + 1 < nPeaks; ++j1) {
+                    const double ch1 = peakCh[j1];
+                    auto lo = std::lower_bound(peakCh.begin() + j1 + 1, peakCh.end(), ch1 + dE / k1Max);
+                    auto hi = std::upper_bound(lo, peakCh.end(), ch1 + dE / k1Min);
+                    for (auto it = lo; it != hi; ++it) {
+                        const double dCh = *it - ch1;
+                        if (dCh <= 0.0) continue;
 
-    for (std::size_t i1 = 0; i1 + 1 < nRene; ++i1) {
-        for (std::size_t i2 = i1 + 1; i2 < nRene; ++i2) {
-            const double dE = refEnergies[i2] - refEnergies[i1];
-            if (dE <= 0.0) continue;
-            for (std::size_t j1 = 0; j1 + 1 < nPeaks; ++j1) {
-                const double ch1 = peakCh[j1];
-                auto lo = std::lower_bound(peakCh.begin() + j1 + 1, peakCh.end(), ch1 + dE / k1Max);
-                auto hi = std::upper_bound(lo, peakCh.end(), ch1 + dE / k1Min);
-                for (auto it = lo; it != hi; ++it) {
-                    const double dCh = *it - ch1;
-                    if (dCh <= 0.0) continue;
+                        const double a1 = dE / dCh;
+                        if (a1 < k1Min || a1 > k1Max) continue;
 
-                    const double a1 = dE / dCh;
-                    if (a1 < k1Min || a1 > k1Max) continue;
+                        const double a0 = refEnergies[i1] - a1 * ch1;
+                        if (std::abs(a0) > k0Max) continue;
+                        scoreTrial(a0, a1, trial);
+                        if (trial.nFound < 2) continue;
+                        if (exclude && sharesTwoPairs(trial.matches, exclude->matches)) continue;
 
-                    const double a0 = refEnergies[i1] - a1 * ch1;
-                    if (std::abs(a0) > k0Max) continue;
-
-                    scoreTrial(a0, a1, trial);
-                    if (trial.nFound < 2) continue;
-
-                    const double rmsCh = std::sqrt(trial.sumSqChErr / static_cast<double>(trial.nFound));
-                    bool isBetter = (trial.nFound > maxFound);
-                    if (!isBetter && trial.nFound == maxFound) {
-                        if (trial.nFound == 2) {
-                            isBetter = (trial.sumHeight > bestSumHeight);
-                        } else {
-                            isBetter = (rmsCh < bestRmsCh - 1e-6) ||
-                                       (std::abs(rmsCh - bestRmsCh) <= 1e-6 && trial.sumHeight > bestSumHeight);
+                        const double rmsCh = std::sqrt(trial.sumSqChErr / static_cast<double>(trial.nFound));
+                        bool isBetter = (trial.nFound > best.maxFound);
+                        if (!isBetter && trial.nFound == best.maxFound) {
+                            if (trial.nFound == 2) {
+                                isBetter = (trial.sumHeight > best.sumHeight);
+                            } else {
+                                isBetter = (rmsCh < best.rmsCh - 1e-6) ||
+                                           (std::abs(rmsCh - best.rmsCh) <= 1e-6 && trial.sumHeight > best.sumHeight);
+                            }
                         }
-                    }
 
-                    if (isBetter) {
-                        maxFound = trial.nFound;
-                        bestA0 = a0;
-                        bestA1 = a1;
-                        bestSumHeight = trial.sumHeight;
-                        bestRmsCh = rmsCh;
-                        bestMatches = trial.matches;
+                        if (isBetter) {
+                            best.maxFound = trial.nFound;
+                            best.a0 = a0;
+                            best.a1 = a1;
+                            best.sumHeight = trial.sumHeight;
+                            best.rmsCh = rmsCh;
+                            best.matches = trial.matches;
+                        }
                     }
                 }
             }
         }
-    }
+        return best;
+    };
+
+    const Best winner = search(nullptr);
+    const int maxFound = winner.maxFound;
+    double bestA0 = winner.a0;
+    double bestA1 = winner.a1;
+    const std::vector<std::pair<int, int>> &bestMatches = winner.matches;
+
+    out.peakChannels = peakCh;
+    out.peakHeights.resize(nPeaks);
+    for (std::size_t p = 0; p < nPeaks; ++p) out.peakHeights[p] = detected[p].height;
 
     if (maxFound < 2) {
-        m_lblResultStatus->setText(tr("No consistent calibration pattern found within gain limits."));
-        m_btnApply->setEnabled(false);
-        return;
+        out.error = tr("No consistent calibration pattern found within gain limits.");
+        return false;
     }
+
+    const Best runnerUp = search(&winner);
+    out.runnerUpMatched = runnerUp.maxFound;
+    out.runnerUpA0 = runnerUp.a0;
+    out.runnerUpA1 = runnerUp.a1;
 
     // 3. Least-squares linear regression over matched pairs (matching Curfit lines 7856-7864)
     double sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
     const int N = static_cast<int>(bestMatches.size());
     for (const auto &match : bestMatches) {
-        const double x = detected[match.first].channel;
+        const double x = peakCh[match.first];
         const double y = refEnergies[match.second];
         sumX += x;
         sumY += y;
@@ -468,29 +553,132 @@ void AutoCalibDialog::runSearchAndMatch()
         bestA1 = (N * sumXY - sumX * sumY) / delta;
     }
 
-    m_bestA0 = bestA0;
-    m_bestA1 = bestA1;
-    m_bestA2 = 0.0;
-    m_matchedCount = maxFound;
+    out.a0 = bestA0;
+    out.a1 = bestA1;
+    out.matched = maxFound;
+    out.matches = bestMatches;
+
+    // Quality: scatter of the matched peaks about the final line, and how many reference
+    // lines the spectrum can contain at all under this calibration.
+    double sumSq = 0.0;
+    for (const auto &match : bestMatches) {
+        const double r = peakCh[match.first] - (refEnergies[match.second] - bestA0) / bestA1;
+        sumSq += r * r;
+    }
+    out.rmsCh = std::sqrt(sumSq / static_cast<double>(N));
+    const double chMax = hist->GetXaxis()->GetXmax();
+    const double chMin = hist->GetXaxis()->GetXmin();
+    for (double e : refEnergies) {
+        const double c = (e - bestA0) / bestA1;
+        if (c >= chMin && c <= chMax) out.linesInRange++;
+    }
+    return true;
+}
+
+//==============================================================================
+// storeSessionState
+//==============================================================================
+// Records the reference list and search settings for AT (see CalibSources.h).
+// A standard source keeps its catalog uncertainties and primary-line flags.
+//==============================================================================
+void AutoCalibDialog::storeSessionState(const std::vector<double> &energies) const
+{
+    CalibSession &session = calibSession();
+    session.lines.clear();
+    session.sourceName.clear();
+
+    const int idx = m_comboSources->currentIndex();
+    if (m_radioSource->isChecked() && idx >= 0 && idx < static_cast<int>(m_isotopes.size())) {
+        const int catIdx = findCalibSource(m_isotopes[idx].sourceName);
+        if (catIdx >= 0) {
+            session.sourceName = m_isotopes[idx].sourceName;
+            for (const CalibLine &l : calibSourceCatalog()[catIdx].lines) {
+                session.lines.push_back({l.energy, l.uncertainty, l.primary});
+            }
+        }
+    }
+    if (session.lines.empty()) {
+        for (double e : energies) session.lines.push_back({e, 0.0, true});
+    }
+
+    session.minSlope      = m_spinMinSlope->value();
+    session.maxSlope      = m_spinMaxSlope->value();
+    session.maxOffset     = m_spinMaxOffset->value();
+    session.peakSigma     = m_spinSigma->value();
+    session.peakThreshold = m_spinThreshold->value() / 100.0;
+}
+
+void AutoCalibDialog::runSearchAndMatch()
+{
+    if (!m_mainCanvas) return;
+    TracknHistogram *hist = m_mainCanvas->getActiveTracknHistogram();
+    if (!hist) {
+        QMessageBox::warning(this, tr("Error"), tr("No active histogram found."));
+        return;
+    }
+
+    saveReferenceSettings();
+
+    AutoCalibParams params;
+    params.energies      = getSelectedReferenceEnergies();
+    params.minSlope      = m_spinMinSlope->value();
+    params.maxSlope      = m_spinMaxSlope->value();
+    params.maxOffset     = m_spinMaxOffset->value();
+    params.peakSigma     = m_spinSigma->value();
+    params.peakThreshold = m_spinThreshold->value() / 100.0;
+
+    if (params.energies.size() < 2) {
+        if (m_radioFile->isChecked() && !QFile(m_editFilePath->text()).open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(this, tr("Reference Energies"),
+                tr("Cannot read the energy file:\n%1").arg(m_editFilePath->text()));
+            return;
+        }
+        QMessageBox::warning(this, tr("Reference Energies"),
+            tr("At least 2 reference energies are required for calibration."));
+        return;
+    }
+    storeSessionState(params.energies);
+
+    AutoCalibMatch match;
+    const bool ok = matchPeaks(hist, params, match);
+    m_lblResultStatus->setStyleSheet(QString());
+    if (!ok) {
+        m_lblResultStatus->setText(match.error);
+        m_btnApply->setEnabled(false);
+        m_btnRefine->setEnabled(false);
+        if (match.peakChannels.empty()) return;
+    } else {
+        m_bestA0 = match.a0;
+        m_bestA1 = match.a1;
+        m_bestA2 = 0.0;
+        m_matchedCount = match.matched;
+        m_matchEnergies = params.energies;
+        m_matchSourceName.clear();
+        const int idx = m_comboSources->currentIndex();
+        if (m_radioSource->isChecked() && idx >= 0 && idx < static_cast<int>(m_isotopes.size())) {
+            m_matchSourceName = m_isotopes[idx].sourceName;
+        }
+    }
 
     // 4. Populate preview table with theme-aware colors
     const bool isDarkDlg = Design::getDialogBackgroundColor().lightness() < 128;
     const QColor matchCol(isDarkDlg ? "#4ade80" : "#15803d");
     const QColor resCol = Design::getDialogAccentColor();
 
-    m_tableMatches->setRowCount(static_cast<int>(detected.size()));
-    for (int i = 0; i < static_cast<int>(detected.size()); ++i) {
+    const int nPeaks = static_cast<int>(match.peakChannels.size());
+    m_tableMatches->setRowCount(nPeaks);
+    for (int i = 0; i < nPeaks; ++i) {
         m_tableMatches->setItem(i, 0, new QTableWidgetItem(QString("#%1").arg(i + 1)));
-        m_tableMatches->setItem(i, 1, new QTableWidgetItem(QString::number(detected[i].channel, 'f', 2)));
-        m_tableMatches->setItem(i, 2, new QTableWidgetItem(QString::number(detected[i].height, 'f', 0)));
+        m_tableMatches->setItem(i, 1, new QTableWidgetItem(QString::number(match.peakChannels[i], 'f', 2)));
+        m_tableMatches->setItem(i, 2, new QTableWidgetItem(QString::number(match.peakHeights[i], 'f', 0)));
 
-        auto it = std::find_if(bestMatches.begin(), bestMatches.end(), [i](const std::pair<int, int> &m) {
+        auto it = std::find_if(match.matches.begin(), match.matches.end(), [i](const std::pair<int, int> &m) {
             return m.first == i;
         });
 
-        if (it != bestMatches.end()) {
-            const double refE = refEnergies[it->second];
-            const double fitE = bestA0 + bestA1 * detected[i].channel;
+        if (ok && it != match.matches.end()) {
+            const double refE = params.energies[it->second];
+            const double fitE = match.a0 + match.a1 * match.peakChannels[i];
             const double res  = fitE - refE;
             QTableWidgetItem *itemE = new QTableWidgetItem(QString::number(refE, 'f', 2));
             itemE->setForeground(QBrush(matchCol));
@@ -504,13 +692,34 @@ void AutoCalibDialog::runSearchAndMatch()
             m_tableMatches->setItem(i, 4, new QTableWidgetItem("-"));
         }
     }
+    if (!ok) return;
 
-    m_lblResultStatus->setText(QString("Fit: E = %1 + %2 * Ch (matched %3 of %4 lines)")
-        .arg(bestA0, 0, 'f', 2)
-        .arg(bestA1, 0, 'f', 4)
-        .arg(maxFound)
-        .arg(refEnergies.size()));
+    // Result line plus a confidence verdict (see AutoCalibMatch::isUnambiguous)
+    QString text = tr("Fit: E = %1 + %2 * Ch (matched %3 of %4 lines in range, RMS %5 ch)")
+        .arg(match.a0, 0, 'f', 2)
+        .arg(match.a1, 0, 'f', 4)
+        .arg(match.matched)
+        .arg(match.linesInRange)
+        .arg(match.rmsCh, 0, 'f', 2);
+    const bool isDark = Design::getDialogBackgroundColor().lightness() < 128;
+    const QString warnColor = isDark ? "#f0c674" : "#b45309";
+    if (!match.isVerifiable()) {
+        text += tr("\nOnly 2 lines matched: any two peaks fit a line, so this cannot be cross-checked. "
+                   "Verify the result before using it.");
+        m_lblResultStatus->setStyleSheet(QString("color: %1;").arg(warnColor));
+    } else if (!match.isUnambiguous()) {
+        text += tr("\nAmbiguous: a different calibration (E = %1 + %2 * Ch) matches %3 lines. "
+                   "Check the source and the slope / offset limits.")
+            .arg(match.runnerUpA0, 0, 'f', 2).arg(match.runnerUpA1, 0, 'f', 4).arg(match.runnerUpMatched);
+        m_lblResultStatus->setStyleSheet(QString("color: %1;").arg(warnColor));
+    } else {
+        text += tr("\nUnambiguous: the best different calibration matches only %1 lines.")
+            .arg(match.runnerUpMatched);
+    }
+    m_lblResultStatus->setWordWrap(true);
+    m_lblResultStatus->setText(text);
     m_btnApply->setEnabled(true);
+    m_btnRefine->setEnabled(true);
 }
 
 void AutoCalibDialog::applyCalibration()
@@ -539,5 +748,14 @@ void AutoCalibDialog::applyCalibration()
             .arg(m_bestA1, 0, 'f', 6)
             .arg(m_matchedCount));
 
+    accept();
+}
+
+void AutoCalibDialog::requestRefineInDT()
+{
+    // Hand over the inputs the shown calibration was computed from
+    m_refineRequested = true;
+    m_refineSourceName = m_matchSourceName;
+    m_refineEnergies = m_matchEnergies;
     accept();
 }

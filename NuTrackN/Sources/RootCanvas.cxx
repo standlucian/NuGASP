@@ -940,8 +940,8 @@ void QRootCanvas::keyPressEvent(QKeyEvent *event)
                 emit autoFitRequested(xMousePosition, yMousePosition);
                 break;
             case Qt::Key_T:
-                // A + T: Automatic TrackFit Setup
-                emit requestTrackFitDialog();
+                // A + T: Automatic AK + DT recalibration, no dialogs (legacy AT)
+                emit requestATCalibration();
                 break;
             case Qt::Key_K:
                 // A + K: Automatic Energy Calibration (autoECALIBRATION)
@@ -990,8 +990,8 @@ void QRootCanvas::keyPressEvent(QKeyEvent *event)
                 emit requestGateCut();
                 break;
             case Qt::Key_T:
-                // C + T: Calculate TrackFit
-                emit requestTrackFitDialog();
+                // C + T: Batch TrackFit over runs -> Run-by-Run manager (legacy CT)
+                emit requestCTCalibration();
                 break;
             case Qt::Key_C:
                 // Redundant C press: cancel prefix

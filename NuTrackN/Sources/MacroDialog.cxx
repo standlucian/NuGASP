@@ -116,7 +116,7 @@ void MacroDialog::setupUI()
     mainLayout->addWidget(m_table, 1);
 
     // 3. Command Syntax Quick Reference / Cheat Sheet
-    QGroupBox *grpHelp = new QGroupBox(tr("Command Syntax & Tokens Reference"), this);
+    QGroupBox *grpHelp = new QGroupBox(tr("Command Syntax && Tokens Reference"), this);
     QVBoxLayout *helpLayout = new QVBoxLayout(grpHelp);
     helpLayout->setContentsMargins(8, 8, 8, 8);
 

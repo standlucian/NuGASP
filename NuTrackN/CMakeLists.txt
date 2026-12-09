@@ -75,6 +75,7 @@ set(HEADERS
     Include/DisplayParamsDialog.h
     Include/EfficiencyDialog.h
     Include/AutoCalibDialog.h
+    Include/CalibSources.h
     Include/MacroDialog.h
     Include/LogSettingsDialog.h
     Include/HelpDialog.h

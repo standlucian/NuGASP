@@ -808,7 +808,7 @@ void RunByRunManager::setupUI()
     mainLayout->setContentsMargins(10, 10, 10, 10);
 
     // TOP: Setup Panel
-    QGroupBox *grpSetup = new QGroupBox(tr("1. Run Sequence & Detector Configuration"), this);
+    QGroupBox *grpSetup = new QGroupBox(tr("1. Run Sequence && Detector Configuration"), this);
     QGridLayout *setupGrid = new QGridLayout(grpSetup);
     setupGrid->setSpacing(6);
 
@@ -1073,7 +1073,7 @@ void RunByRunManager::setupUI()
         int c = item->column();
         QMenu menu(this);
         QAction *actInspect = menu.addAction(tr("🔍 Inspect Spectrum on Canvas"));
-        QAction *actIntervene = menu.addAction(tr("🛠️ Intervene & Discriminate Fits..."));
+        QAction *actIntervene = menu.addAction(tr("🛠️ Intervene && Discriminate Fits..."));
         QAction *chosen = menu.exec(m_gridMatrix->viewport()->mapToGlobal(pos));
         if (chosen == actInspect) {
             inspectSpectrumOnCanvas(r, c);
@@ -1085,7 +1085,7 @@ void RunByRunManager::setupUI()
     splitter->addWidget(grpMatrix);
 
     // Right: Detector Drift Inspector (Plot on top, Diagnostics Table on bottom)
-    QGroupBox *grpPlot = new QGroupBox(tr("4. Detector Drift Inspection (Graph & Diagnostics)"), this);
+    QGroupBox *grpPlot = new QGroupBox(tr("4. Detector Drift Inspection (Graph && Diagnostics)"), this);
     QVBoxLayout *plotLayout = new QVBoxLayout(grpPlot);
 
     QHBoxLayout *plotSelectBar = new QHBoxLayout();
@@ -1189,7 +1189,7 @@ void RunByRunManager::setupUI()
         int runIdx = rItem ? rItem->data(Qt::UserRole).toInt() : r;
         QMenu menu(this);
         QAction *actInspect = menu.addAction(tr("🔍 Inspect Spectrum on Canvas"));
-        QAction *actIntervene = menu.addAction(tr("🛠️ Intervene & Discriminate Fits..."));
+        QAction *actIntervene = menu.addAction(tr("🛠️ Intervene && Discriminate Fits..."));
         QAction *chosen = menu.exec(m_tablePlotData->viewport()->mapToGlobal(pos));
         if (chosen == actInspect) {
             inspectSpectrumOnCanvas(runIdx, detCol);
@@ -1314,6 +1314,23 @@ void RunByRunManager::populateAnchorTable()
         itemFwhm->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
         itemFwhm->setTextAlignment(Qt::AlignCenter);
         m_tableAnchors->setItem(i, 5, itemFwhm);
+    }
+}
+
+//==============================================================================
+// prefillFromCalibration
+//==============================================================================
+void RunByRunManager::prefillFromCalibration(double dispersion, const std::vector<AnchorPeakDef> &anchors)
+{
+    if (dispersion > 0.0 && m_spinDispersion) {
+        // Blocked: onDispersionChanged would reset the anchors and overwrite the
+        // canvas spectrum's calibration with (0, dispersion).
+        const QSignalBlocker blocker(m_spinDispersion);
+        m_spinDispersion->setValue(dispersion);
+    }
+    if (!anchors.empty()) {
+        m_anchors = anchors;
+        populateAnchorTable();
     }
 }
 
@@ -1848,7 +1865,7 @@ void RunByRunManager::onGrabParametersClicked()
     layout->addWidget(lblHelp);
 
     QHBoxLayout *btnBox = new QHBoxLayout();
-    QPushButton *btnExec = new QPushButton(tr("🎯 Measure & Apply to Table"), &dlg);
+    QPushButton *btnExec = new QPushButton(tr("🎯 Measure && Apply to Table"), &dlg);
     btnExec->setStyleSheet("font-weight: bold; background-color: #1976d2; color: white;");
     QPushButton *btnCancel = new QPushButton(tr("Cancel"), &dlg);
     btnBox->addStretch(1);
@@ -2359,7 +2376,7 @@ void RunByRunManager::showIssueReportModal(int totalSuccess, int totalIntervene,
     vbox->addWidget(tableIssues, 1);
 
     QHBoxLayout *btnBox = new QHBoxLayout();
-    QPushButton *btnIntervene = new QPushButton(tr("🛠️ Intervene & Fix Fits..."), &dlg);
+    QPushButton *btnIntervene = new QPushButton(tr("🛠️ Intervene && Fix Fits..."), &dlg);
     btnIntervene->setStyleSheet("font-weight: bold; background-color: #0277bd; color: white; padding: 6px 14px;");
     QPushButton *btnInspect = new QPushButton(tr("🔍 Inspect on Matrix"), &dlg);
     QPushButton *btnClose = new QPushButton(tr("Close Report"), &dlg);
@@ -3473,7 +3490,7 @@ void RunByRunManager::openInterventionDialog(int row, int col)
     mainVBox->setSpacing(10);
 
     // 1. Header info banner
-    QGroupBox *grpInfo = new QGroupBox(tr("Current Status & Metrics"), &dlg);
+    QGroupBox *grpInfo = new QGroupBox(tr("Current Status && Metrics"), &dlg);
     QHBoxLayout *infoLayout = new QHBoxLayout(grpInfo);
     QLabel *lblCurStatus = new QLabel(&dlg);
     QString statusColor = (curRes.status == RunCalibStatus::Success && !curRes.isFallbackFromPrevious) ? "#4caf50"
@@ -3499,7 +3516,7 @@ void RunByRunManager::openInterventionDialog(int row, int col)
     mainVBox->addWidget(grpInfo);
 
     // 2. Interactive Peak Table with Flat Baseline Background and Parameter Locks
-    QGroupBox *grpPeaks = new QGroupBox(tr("Peak Anchors, Flat Background Baseline & Parameter Locks"), &dlg);
+    QGroupBox *grpPeaks = new QGroupBox(tr("Peak Anchors, Flat Background Baseline && Parameter Locks"), &dlg);
     QVBoxLayout *peaksVBox = new QVBoxLayout(grpPeaks);
 
     QTableWidget *tbl = new QTableWidget(&dlg);

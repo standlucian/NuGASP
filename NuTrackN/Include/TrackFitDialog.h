@@ -9,6 +9,7 @@
 class QTableWidget;
 class QTableWidgetItem;
 class QComboBox;
+class QCheckBox;
 class QDoubleSpinBox;
 class QSpinBox;
 class QLabel;
@@ -26,6 +27,7 @@ struct ReferenceGamma {
     double energy{0.0};    // Energy in keV
     QString label;         // Source label (e.g., "152Eu 121.78")
     bool enabled{true};    // Whether this line is enabled by default
+    double uncertainty{0.0}; // Energy uncertainty in keV (0 = unknown)
 };
 
 /**
@@ -34,6 +36,7 @@ struct ReferenceGamma {
  */
 struct TrackFitPeakResult {
     double refEnergy{0.0};       // Reference energy (keV)
+    double refEnergyErr{0.0};    // Reference energy uncertainty (keV, 0 = unknown)
     double expectedChannel{0.0};  // Channel predicted from current calibration / gain
     double fittedCentroid{0.0};   // Fitted Gaussian centroid channel
     double centroidErr{0.0};      // Centroid uncertainty
@@ -54,6 +57,22 @@ struct TrackFitPeakResult {
     double fitSigma{0.0};
     double fitBaselineOffset{0.0};
     double fitBaselineSlope{0.0};
+};
+
+/**
+ * @brief Outcome of a non-interactive AutoTrace run (used by AT).
+ */
+struct TrackFitAutoResult {
+    bool ok{false};
+    int matched{0};              // peaks found and fitted
+    int used{0};                 // peaks used in the calibration polynomial
+    int requested{0};            // enabled reference lines
+    int order{0};                // polynomial order actually fitted
+    double rmsKeV{0.0};
+    std::vector<double> coeffs;  // A0, A1, ...
+    QString engine;              // "coupled" or "independent"
+    QString note;                // coupled-fit fallback reason, if any
+    QString error;               // set when ok == false
 };
 
 /**
@@ -102,6 +121,7 @@ class TrackFitInspectionDialog : public QDialog
 public:
     explicit TrackFitInspectionDialog(const std::vector<TrackFitPeakResult> &peakResults,
                                      int polyOrder = 1,
+                                     bool allowExactFit = false,
                                      QWidget *parent = nullptr);
     ~TrackFitInspectionDialog() override = default;
 
@@ -123,6 +143,7 @@ private:
     std::vector<TrackFitPeakResult> m_peaks;
     std::vector<double> m_calibCoeffs;
     int m_polyOrder{1};
+    bool m_allowExactFit{false};
     double m_rmsResidual{0.0};
     double m_fwhmIntercept{0.0};
     double m_fwhmSlope{0.0};
@@ -154,6 +175,18 @@ public:
                             QWidget *parent = nullptr);
     ~TrackFitDialog() override = default;
 
+    // Seeding hooks for the AK -> DT hand-off
+    void setInitialCalibration(double offset, double gain);
+    bool selectSourceByName(const QString &name);          // catalog short name, e.g. "152Eu"
+    void setCustomReferenceEnergies(const std::vector<double> &energies);
+
+    // AT hooks: load a saved reference list / settings, then trace, fit and apply
+    // to the active spectrum without any dialog. The calibration is left unchanged
+    // when the run fails.
+    void setReferenceLines(const std::vector<ReferenceGamma> &lines, const QString &sourceName);
+    void setTraceSettings(int searchWindow, double fitWidth, int polyOrder, bool coupledFit);
+    TrackFitAutoResult runAutomatic();
+
 public slots:
     void onAutoTraceClicked();
 
@@ -180,6 +213,12 @@ private:
     bool fitPeakAtChannel(double expectedCh, double searchTolCh, double fitWindowFwhm,
                           TrackFitPeakResult &outRes);
     void performPolynomialFit();
+    int runTrace(QString &warning);            // Pass 1 + Pass 2 (+ coupled refit), no UI
+    bool runCoupledRefit(QString &note);
+    void refitCoupledAfterEdit();                // redo the coupled fit after include/order edits       // Xtrackn boundfit via RunByRunEngine
+    double predictChannel(double energy) const;
+    void storeSessionState() const;
+    bool applyToActiveSpectrum(bool logMessage = true);
 
     QMainCanvas *m_mainCanvas{nullptr};
     TracknHistogram *m_activeHist{nullptr};
@@ -192,6 +231,8 @@ private:
     QSpinBox *m_spinSearchWindow{nullptr};
     QDoubleSpinBox *m_spinFitWidth{nullptr};
     QComboBox *m_comboPolyOrder{nullptr};
+    QComboBox *m_comboEngine{nullptr};
+    QCheckBox *m_chkAllowExact{nullptr};
 
     // Table & Live Inspector (Tab 1)
     QTableWidget *m_tablePeaks{nullptr};
@@ -220,6 +261,11 @@ private:
     double m_rmsResidualKeV{0.0};
     bool m_fitSuccess{false};
     int m_selectedPeakIndex{0};
+    int m_customPresetIndex{0};
+    bool m_seedFromHistCalib{false};   // predict channels with the spectrum's full calibration
+    QString m_engineNote;              // engine used by the last trace (shown with the RMS)
+    bool m_lastCoupled{false};         // last trace used the coupled fit
+    QString m_coupledFailure;          // why the coupled fit fell back, if it did
 };
 
 #endif // TRACKFITDIALOG_H
