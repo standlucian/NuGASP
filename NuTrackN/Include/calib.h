@@ -73,12 +73,21 @@ void TwoPointCalibration(const std::vector<Float_t>& puncte_calib2p, double ener
 void LinearCalibration(const std::vector<double>& channels, const std::vector<double>& energies);
 
 /**
+ * @brief A candidate reference channel offered to the Cal2P dialog, in chronological order.
+ *        fromMarker is true for Spacebar markers (integer channels), false for fitted centroids.
+ */
+struct CalPointCandidate {
+    double channel;
+    bool   fromMarker;
+};
+
+/**
  * @brief Launches the interactive N-point first-order calibration dialog, prompting the user for
  *        the number of points and physical energies corresponding to the reference channels,
  *        and applies the calibration to the active spectrum.
  */
 void runTwoPointCalibrationDialog(QWidget *parent,
-                                  const std::vector<Float_t> &puncte_calib2p,
+                                  const std::vector<CalPointCandidate> &candidates,
                                   TracknHistogram *activeHistogram = nullptr);
 
 /**

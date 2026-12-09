@@ -30,7 +30,6 @@ public:
 
 private slots:
     void onSourceTypeChanged();
-    void onSourceSelected(int index);
     void onBrowseFile();
     void runSearchAndMatch();
     void applyCalibration();

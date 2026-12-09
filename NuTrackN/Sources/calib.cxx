@@ -11,6 +11,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include <QDialog>
 #include <QFormLayout>
@@ -33,14 +34,69 @@
 #include <QGroupBox>
 #include <QFile>
 #include <QDir>
+#include <QTimer>
+#include <QDoubleValidator>
+#include <QSignalBlocker>
+#include <QLocale>
 #include <QFileInfo>
 #include "NuFileDialog.h"
 
 //==============================================================================
 // Persistent energy memory retained across calibration dialog sessions
 //==============================================================================
-static std::vector<double> s_rememberedEnergies;
+// Remembered (channel, energy) pairs from previous Cal2P / DK reference fits. Energies are
+// recalled by channel proximity (not by row position), so a remembered energy is only offered
+// for a point that sits at (nearly) the same channel as when it was entered.
+struct RememberedCalPoint { double channel; double energy; };
+static std::vector<RememberedCalPoint> s_rememberedPoints;
 static int s_lastUsedPoints = 2; // Defaults to 2 on first use after program start
+
+// Channel tolerance for matching a remembered energy: 3 ch or 0.5% of the channel, whichever is larger.
+static double rememberedChannelTolerance(double ch)
+{
+    return std::max(3.0, 0.005 * std::abs(ch));
+}
+
+// Returns the remembered energy whose channel lies closest to ch (within tolerance), or 0 if none.
+static double lookupRememberedEnergy(double ch)
+{
+    const double tol = rememberedChannelTolerance(ch);
+    double bestDist = tol;
+    double bestEnergy = 0.0;
+    for (const RememberedCalPoint &p : s_rememberedPoints) {
+        const double d = std::abs(p.channel - ch);
+        if (d <= bestDist) {
+            bestDist = d;
+            bestEnergy = p.energy;
+        }
+    }
+    return bestEnergy;
+}
+
+// Stores (channel, energy) pairs, replacing any older entry near the same channel.
+static void rememberCalibrationPoints(const std::vector<double> &chs, const std::vector<double> &ens)
+{
+    const std::size_t n = std::min(chs.size(), ens.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const double tol = rememberedChannelTolerance(chs[i]);
+        s_rememberedPoints.erase(
+            std::remove_if(s_rememberedPoints.begin(), s_rememberedPoints.end(),
+                           [&](const RememberedCalPoint &p) { return std::abs(p.channel - chs[i]) <= tol; }),
+            s_rememberedPoints.end());
+        s_rememberedPoints.push_back({chs[i], ens[i]});
+    }
+    constexpr std::size_t kMaxRemembered = 64;
+    if (s_rememberedPoints.size() > kMaxRemembered) {
+        s_rememberedPoints.erase(s_rememberedPoints.begin(),
+                                 s_rememberedPoints.end() - kMaxRemembered);
+    }
+}
+
+// Formats an energy without truncating literature precision (e.g. 1173.228, not 1173.23).
+static QString formatCalEnergy(double en)
+{
+    return QString::number(en, 'g', 10);
+}
 static QString s_lastCalibrationFilePath;
 static std::vector<CalibDetector> s_cachedDetectors;
 
@@ -441,31 +497,50 @@ void TwoPointCalibration(const std::vector<Float_t>& puncte_calib2p,
 //==============================================================================
 // runTwoPointCalibrationDialog
 //==============================================================================
-// Launches an interactive modal dialog allowing the user to select how many
-// points to calibrate on (N >= 2). As the point count changes, the dialog
-// automatically resizes and dynamically populates input rows for each point.
+// Launches an interactive modal dialog for an N-point first-order (linear)
+// energy calibration.
 //
-// Defaults to 2 points on the first use after program launch, and subsequently
-// defaults to the previously used point count.
+// Candidates arrive in chronological order (oldest first). The spinbox selects
+// how many of the most recent (non-removed) candidates to use; the selected
+// points are shown sorted by channel. Each displayed row owns its candidate:
+// the energy typed into a row stays attached to that point's channel, so
+// re-sorting after changing N or editing a channel never re-pairs energies
+// with the wrong channels.
 //
-// Channels are pre-populated from the user's marked peaks, while energies are
-// pre-filled from memory when available. Computes a first-order (linear)
-// calibration fit over all N points.
+// Rows can be edited (channel and energy) or removed (✕). Energies are
+// pre-filled from previous calibrations only when a remembered point lies at
+// (nearly) the same channel.
 //==============================================================================
 void runTwoPointCalibrationDialog(QWidget *parent,
-                                  const std::vector<Float_t> &puncte_calib2p,
+                                  const std::vector<CalPointCandidate> &candidates,
                                   TracknHistogram *activeHistogram)
 {
-    if (puncte_calib2p.size() < 2) {
-        const QString msg = "At least two markers are needed to perform energy calibration.\n";
+    if (candidates.size() < 2) {
+        const QString msg = "At least two fitted peaks or markers are needed to perform energy calibration.\n";
         std::cout << msg.toStdString();
         CommandPrompt::getInstance()->appendPlainText(msg);
         return;
     }
 
-    const int availableMarkers = static_cast<int>(puncte_calib2p.size());
-    // Default to 2 on first use after launch, then default to the previously used value (capped at available markers)
-    const int initialPoints = std::min(availableMarkers, std::max(2, s_lastUsedPoints));
+    // Per-candidate state owned by the dialog (chronological order).
+    struct Entry {
+        double  channel;
+        bool    fromMarker;
+        QString energy;
+        bool    removed = false;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(candidates.size());
+    for (const CalPointCandidate &c : candidates) {
+        const double rememberedEn = lookupRememberedEnergy(c.channel);
+        entries.push_back({c.channel, c.fromMarker,
+                           rememberedEn > 0.0 ? formatCalEnergy(rememberedEn) : QString(), false});
+    }
+
+    auto countAvailable = [&]() {
+        return static_cast<int>(std::count_if(entries.begin(), entries.end(),
+                                              [](const Entry &e) { return !e.removed; }));
+    };
 
     // Construct the Qt modal dialog
     QDialog dialog(parent);
@@ -480,18 +555,18 @@ void runTwoPointCalibrationDialog(QWidget *parent,
     const QFont dlgFont = Design::getDialogFont();
     const int pt = dlgFont.pointSize() > 0 ? dlgFont.pointSize() : 11;
 
-    // Top control: How many points should be used? (limited to available markers)
+    // Top control: How many points should be used? (limited to available candidates)
     QHBoxLayout *topControlLayout = new QHBoxLayout();
     QLabel *lblHowMany = new QLabel("How many points should be used?", &dialog);
     lblHowMany->setFont(dlgFont);
     lblHowMany->setStyleSheet(QString("font-weight: bold; font-family: \"%1\"; font-size: %2pt; color: %3;")
         .arg(dlgFont.family()).arg(pt + 1).arg(Design::getDialogTextColor().name()));
 
+    const int initialAvailable = countAvailable();
     QSpinBox *pointsSpinBox = new QSpinBox(&dialog);
-    pointsSpinBox->setRange(2, availableMarkers);
-    pointsSpinBox->setValue(initialPoints);
+    pointsSpinBox->setRange(2, initialAvailable);
+    pointsSpinBox->setValue(std::min(initialAvailable, std::max(2, s_lastUsedPoints)));
     pointsSpinBox->setFixedWidth(90);
-    pointsSpinBox->setToolTip(QString("Max points: %1 (from currently marked/fitted peaks)").arg(availableMarkers));
 
     topControlLayout->addWidget(lblHowMany);
     topControlLayout->addWidget(pointsSpinBox);
@@ -505,84 +580,158 @@ void runTwoPointCalibrationDialog(QWidget *parent,
     rowsLayout->setSpacing(8);
     mainLayout->addWidget(rowsContainer);
 
-    // Row representation
-    struct PointRowWidgets {
-        QWidget   *widget = nullptr;
-        QLabel    *idxLabel = nullptr;
-        QLineEdit *chEdit = nullptr;
-        QLineEdit *enEdit = nullptr;
+    // Currently displayed rows, each bound to an index into `entries`.
+    struct DisplayedRow {
+        int        entryIdx;
+        QWidget   *widget;
+        QLineEdit *chEdit;
+        QLineEdit *enEdit;
     };
-    std::vector<PointRowWidgets> rows;
+    std::vector<DisplayedRow> displayed;
 
-    // Lambda to update and resize row fields dynamically
-    auto updateRows = [&](int nPoints) {
-        // Collect the last nPoints from puncte_calib2p and sort ascending by channel
-        std::vector<Float_t> sortedMarkers;
-        if (availableMarkers >= nPoints) {
-            sortedMarkers.assign(puncte_calib2p.end() - nPoints, puncte_calib2p.end());
-        } else {
-            sortedMarkers = puncte_calib2p;
+    // Copies any text still sitting in the row widgets back into `entries`.
+    auto syncFromWidgets = [&]() {
+        for (const DisplayedRow &r : displayed) {
+            Entry &e = entries[r.entryIdx];
+            e.energy = r.enEdit->text().trimmed();
+            bool ok = false;
+            const double ch = r.chEdit->text().trimmed().toDouble(&ok);
+            if (ok) e.channel = ch;
         }
-        std::sort(sortedMarkers.begin(), sortedMarkers.end());
+    };
 
-        // Allocate new row widgets if necessary
-        while (static_cast<int>(rows.size()) < nPoints) {
-            const int idx = static_cast<int>(rows.size());
+    // Indices of the N most recent non-removed entries, sorted by channel.
+    auto selectedEntries = [&](int n) {
+        std::vector<int> sel;
+        for (int i = static_cast<int>(entries.size()) - 1; i >= 0 && static_cast<int>(sel.size()) < n; --i) {
+            if (!entries[i].removed) sel.push_back(i);
+        }
+        std::stable_sort(sel.begin(), sel.end(), [&](int a, int b) {
+            return entries[a].channel < entries[b].channel;
+        });
+        return sel;
+    };
+
+    std::function<void()> rebuildRows;
+    // Defers a rebuild to the event loop so a row widget is never deleted inside its own signal.
+    auto scheduleRebuild = [&]() {
+        QTimer::singleShot(0, &dialog, [&]() { rebuildRows(); });
+    };
+
+    rebuildRows = [&]() {
+        syncFromWidgets();
+        for (const DisplayedRow &r : displayed) {
+            r.widget->hide();
+            r.widget->deleteLater();
+        }
+        displayed.clear();
+
+        const int available = countAvailable();
+        const std::vector<int> sel = selectedEntries(pointsSpinBox->value());
+        const bool canRemove = available > 2;
+        pointsSpinBox->setToolTip(QString("Max points: %1 (fitted peaks%2)")
+            .arg(available)
+            .arg(std::any_of(entries.begin(), entries.end(),
+                             [](const Entry &e) { return e.fromMarker && !e.removed; })
+                 ? " and Spacebar markers" : ""));
+
+        for (int row = 0; row < static_cast<int>(sel.size()); ++row) {
+            const int entryIdx = sel[row];
+            const Entry &e = entries[entryIdx];
+
             QWidget *rowWidget = new QWidget(rowsContainer);
             QHBoxLayout *rowHBox = new QHBoxLayout(rowWidget);
             rowHBox->setContentsMargins(0, 3, 0, 3);
             rowHBox->setSpacing(10);
 
-            QLabel *idxLabel = new QLabel(QString("Point %1:").arg(idx + 1), rowWidget);
+            QLabel *idxLabel = new QLabel(QString("Point %1:").arg(row + 1), rowWidget);
             idxLabel->setFixedWidth(85);
             idxLabel->setFont(dlgFont);
             idxLabel->setStyleSheet(QString("color: %1; font-weight: bold; font-family: \"%2\"; font-size: %3pt;")
                 .arg(Design::getDialogAccentColor().name(), dlgFont.family()).arg(pt));
 
+            QLabel *srcLabel = new QLabel(e.fromMarker ? "marker" : "fit", rowWidget);
+            srcLabel->setFixedWidth(55);
+            srcLabel->setFont(dlgFont);
+            srcLabel->setToolTip(e.fromMarker ? "Channel from a Spacebar marker (integer channel)"
+                                              : "Channel from a fitted peak centroid (AG / Ctrl+Click / CV)");
+
             QLabel *chLabel = new QLabel("Channel:", rowWidget);
             chLabel->setFont(dlgFont);
-            QLineEdit *chEdit = new QLineEdit(rowWidget);
+            QLineEdit *chEdit = new QLineEdit(QString::number(e.channel, 'f', 2), rowWidget);
             chEdit->setFixedWidth(140);
-            chEdit->setReadOnly(true);
-            chEdit->setFocusPolicy(Qt::NoFocus);
             chEdit->setFont(dlgFont);
+            QDoubleValidator *chValidator = new QDoubleValidator(chEdit);
+            chValidator->setNotation(QDoubleValidator::StandardNotation);
+            chValidator->setLocale(QLocale::c());
+            chEdit->setValidator(chValidator);
 
             QLabel *enLabel = new QLabel("Energy (keV):", rowWidget);
             enLabel->setFont(dlgFont);
-            QLineEdit *enEdit = new QLineEdit(rowWidget);
+            QLineEdit *enEdit = new QLineEdit(e.energy, rowWidget);
             enEdit->setFixedWidth(170);
             enEdit->setFont(dlgFont);
 
+            QPushButton *btnRemove = new QPushButton(QString::fromUtf8("✕"), rowWidget);
+            btnRemove->setFixedWidth(34);
+            btnRemove->setAutoDefault(false);
+            btnRemove->setEnabled(canRemove);
+            btnRemove->setToolTip(canRemove ? "Remove this point from the calibration"
+                                            : "At least two points are required");
+
             rowHBox->addWidget(idxLabel);
+            rowHBox->addWidget(srcLabel);
             rowHBox->addWidget(chLabel);
             rowHBox->addWidget(chEdit);
             rowHBox->addWidget(enLabel);
             rowHBox->addWidget(enEdit);
+            rowHBox->addWidget(btnRemove);
             rowHBox->addStretch(1);
-
             rowsLayout->addWidget(rowWidget);
-            rows.push_back({rowWidget, idxLabel, chEdit, enEdit});
+
+            // Energy edits stay attached to this entry.
+            QObject::connect(enEdit, &QLineEdit::textEdited, [&entries, entryIdx](const QString &t) {
+                entries[entryIdx].energy = t.trimmed();
+            });
+
+            // Channel edits: store, offer a remembered energy if the row has none, then re-sort.
+            QObject::connect(chEdit, &QLineEdit::editingFinished, [&, entryIdx, chEdit]() {
+                bool ok = false;
+                const double ch = chEdit->text().trimmed().toDouble(&ok);
+                if (!ok || std::abs(ch - entries[entryIdx].channel) < 1e-9) return;
+                syncFromWidgets();
+                if (entries[entryIdx].energy.isEmpty()) {
+                    const double rememberedEn = lookupRememberedEnergy(ch);
+                    if (rememberedEn > 0.0) entries[entryIdx].energy = formatCalEnergy(rememberedEn);
+                }
+                scheduleRebuild();
+            });
+
+            // Remove: drop this point and shrink N by one (never below 2) so no other
+            // point silently takes its place unless N was already at the minimum.
+            QObject::connect(btnRemove, &QPushButton::clicked, [&, entryIdx]() {
+                syncFromWidgets();
+                entries[entryIdx].removed = true;
+                const int avail = countAvailable();
+                const int newN = std::min(avail, std::max(2, pointsSpinBox->value() - 1));
+                {
+                    const QSignalBlocker blocker(pointsSpinBox);
+                    pointsSpinBox->setRange(2, std::max(2, avail));
+                    pointsSpinBox->setValue(newN);
+                }
+                s_lastUsedPoints = newN;
+                scheduleRebuild();
+            });
+
+            displayed.push_back({entryIdx, rowWidget, chEdit, enEdit});
         }
 
-        // Update values and visibility
-        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-            if (i < nPoints) {
-                rows[i].widget->show();
-                rows[i].idxLabel->setText(QString("Point %1:").arg(i + 1));
-
-                // Pre-fill channel from sorted markers if available
-                if (i < static_cast<int>(sortedMarkers.size())) {
-                    rows[i].chEdit->setText(QString::number(sortedMarkers[i], 'f', 2));
-                }
-
-                // Pre-fill energy from persistent memory if available
-                if (i < static_cast<int>(s_rememberedEnergies.size()) && s_rememberedEnergies[i] > 0.0) {
-                    rows[i].enEdit->setText(QString::number(s_rememberedEnergies[i], 'f', 2));
-                }
-            } else {
-                rows[i].widget->hide();
-            }
+        // Focus the first empty energy field (or the first one if all are filled)
+        bool focused = false;
+        for (const DisplayedRow &r : displayed) {
+            if (r.enEdit->text().isEmpty()) { r.enEdit->setFocus(); focused = true; break; }
         }
+        if (!focused && !displayed.empty()) displayed.front().enEdit->setFocus();
 
         // Automatically resize the dialog to match the updated row set
         dialog.adjustSize();
@@ -591,11 +740,8 @@ void runTwoPointCalibrationDialog(QWidget *parent,
     // Connect spinbox value change to auto-update and resize
     QObject::connect(pointsSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), [&](int val) {
         s_lastUsedPoints = val;
-        updateRows(val);
+        rebuildRows();
     });
-
-    // Initial build of rows
-    updateRows(initialPoints);
 
     // Standard OK / Cancel buttons
     QDialogButtonBox buttonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dialog);
@@ -605,72 +751,61 @@ void runTwoPointCalibrationDialog(QWidget *parent,
     QObject::connect(&buttonBox, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(&buttonBox, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    // Focus first energy field
-    if (!rows.empty() && rows[0].enEdit) {
-        rows[0].enEdit->setFocus();
-        rows[0].enEdit->selectAll();
-    }
+    // Initial build of rows
+    rebuildRows();
 
     // Execute dialog and process calibration
-    if (dialog.exec() == QDialog::Accepted) {
-        const int nPoints = pointsSpinBox->value();
-        std::vector<double> channels;
-        std::vector<double> energies;
-        bool allValid = true;
+    if (dialog.exec() != QDialog::Accepted) return;
 
-        for (int i = 0; i < nPoints; ++i) {
-            bool okCh = false, okEn = false;
-            const double ch = rows[i].chEdit->text().toDouble(&okCh);
-            const double en = rows[i].enEdit->text().toDouble(&okEn);
-
-            if (!okCh || !okEn || en <= 0.0) {
-                allValid = false;
-                break;
-            }
-            channels.push_back(ch);
-            energies.push_back(en);
-        }
-
-        if (!allValid) {
+    syncFromWidgets();
+    const std::vector<int> sel = selectedEntries(pointsSpinBox->value());
+    std::vector<double> channels;
+    std::vector<double> energies;
+    for (int idx : sel) {
+        bool okEn = false;
+        const double en = entries[idx].energy.toDouble(&okEn);
+        if (!okEn || en <= 0.0) {
             const QString msg = "Error: All channel and energy fields must be filled with valid numbers (energies must be > 0).\n";
             std::cout << msg.toStdString();
             CommandPrompt::getInstance()->appendPlainText(msg);
             return;
         }
+        channels.push_back(entries[idx].channel);
+        energies.push_back(en);
+    }
 
-        // Perform linear regression across all N points
-        LinearCalibration(channels, energies);
+    // Perform linear regression across all N points
+    LinearCalibration(channels, energies);
 
-        // Store entered energies in memory for subsequent calibrations
-        s_rememberedEnergies = energies;
-        s_lastUsedPoints = nPoints;
+    // Remember (channel, energy) pairs for subsequent calibrations
+    rememberCalibrationPoints(channels, energies);
+    s_lastUsedPoints = static_cast<int>(channels.size());
 
-        // Compute slope and intercept and apply to active histogram
-        if (activeHistogram) {
-            double sumX = 0.0, sumY = 0.0;
-            for (std::size_t i = 0; i < channels.size(); ++i) {
-                sumX += channels[i];
-                sumY += energies[i];
-            }
-            const double meanX = sumX / channels.size();
-            const double meanY = sumY / channels.size();
+    // Compute slope and intercept and apply to active histogram
+    if (activeHistogram) {
+        double sumX = 0.0, sumY = 0.0;
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            sumX += channels[i];
+            sumY += energies[i];
+        }
+        const double meanX = sumX / channels.size();
+        const double meanY = sumY / channels.size();
 
-            double Sxx = 0.0, Sxy = 0.0;
-            for (std::size_t i = 0; i < channels.size(); ++i) {
-                const double dx = channels[i] - meanX;
-                const double dy = energies[i] - meanY;
-                Sxx += dx * dx;
-                Sxy += dx * dy;
-            }
+        double Sxx = 0.0, Sxy = 0.0;
+        for (std::size_t i = 0; i < channels.size(); ++i) {
+            const double dx = channels[i] - meanX;
+            const double dy = energies[i] - meanY;
+            Sxx += dx * dx;
+            Sxy += dx * dy;
+        }
 
-            if (std::abs(Sxx) > 1e-9) {
-                const double slope = Sxy / Sxx;
-                const double intercept = meanY - slope * meanX;
-                activeHistogram->SetCalibration(intercept, slope, 0.0);
-                CommandPrompt::logDebug("Calibration",
-                    QString("Cal2P (%1 pts) applied: A(0)=%2, A(1)=%3.")
-                        .arg(channels.size()).arg(intercept, 0, 'f', 4).arg(slope, 0, 'f', 6));
-            }
+        if (std::abs(Sxx) > 1e-9) {
+            const double slope = Sxy / Sxx;
+            const double intercept = meanY - slope * meanX;
+            activeHistogram->SetCalibration(intercept, slope, 0.0);
+            CommandPrompt::logDebug("Calibration",
+                QString("Cal2P (%1 pts) applied: A(0)=%2, A(1)=%3.")
+                    .arg(channels.size()).arg(intercept, 0, 'f', 4).arg(slope, 0, 'f', 6));
         }
     }
 }
@@ -704,7 +839,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     mainLayout->setContentsMargins(16, 16, 16, 16);
 
     // --- Header Section: Active Pad Info & Current Calibration Status ---
-    QGroupBox *headerBox = new QGroupBox("Target Spectrum & Calibration Status", &dialog);
+    QGroupBox *headerBox = new QGroupBox("Target Spectrum && Calibration Status", &dialog);
     QVBoxLayout *headerLayout = new QVBoxLayout(headerBox);
     headerLayout->setContentsMargins(12, 12, 12, 12);
     headerLayout->setSpacing(8);
@@ -1015,21 +1150,44 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     tabPointsLayout->setSpacing(12);
     tabPointsLayout->setContentsMargins(14, 14, 14, 14);
 
-    std::vector<Float_t> refMarkers = mainCanvas->getPuncteCalib2p();
-    if (refMarkers.size() < 2 && mainCanvas->getSpacebarMarkers().size() >= 2) {
-        refMarkers.clear();
-        for (Double_t sm : mainCanvas->getSpacebarMarkers()) {
-            refMarkers.push_back(static_cast<Float_t>(sm));
-        }
-    }
-    if (refMarkers.size() < 2 && mainCanvas->getGaussCenters(sel_i, sel_j).size() >= 2) {
-        refMarkers.clear();
-        for (Double_t gc : mainCanvas->getGaussCenters(sel_i, sel_j)) {
-            refMarkers.push_back(static_cast<Float_t>(gc));
+    // Reference point candidates in chronological order (oldest first). Fitted centroids take
+    // precedence; Spacebar markers, then G (Gauss seed) markers, are used only as fallbacks.
+    enum class RefSource { Fit, Marker, GaussSeed, Manual };
+    struct RefEntry {
+        RefSource source;
+        double    channel;     // valid only when hasChannel
+        bool      hasChannel;
+        QString   energy;
+        bool      removed = false;
+    };
+    std::vector<RefEntry> refEntries;
+    {
+        auto addCandidate = [&](double ch, RefSource src) {
+            const double rememberedEn = lookupRememberedEnergy(ch);
+            refEntries.push_back({src, ch, true,
+                                  rememberedEn > 0.0 ? formatCalEnergy(rememberedEn) : QString(), false});
+        };
+        const std::vector<Float_t> &fits = mainCanvas->getPuncteCalib2p();
+        const std::vector<Double_t> &spacebars = mainCanvas->getSpacebarMarkers();
+        const std::vector<Double_t> gaussSeeds = mainCanvas->getGaussCenters(sel_i, sel_j);
+        if (fits.size() >= 2) {
+            for (Float_t c : fits) addCandidate(c, RefSource::Fit);
+        } else if (spacebars.size() >= 2) {
+            for (Double_t c : spacebars) addCandidate(c, RefSource::Marker);
+        } else if (gaussSeeds.size() >= 2) {
+            for (Double_t c : gaussSeeds) addCandidate(c, RefSource::GaussSeed);
+        } else {
+            for (Float_t c : fits) addCandidate(c, RefSource::Fit);
         }
     }
 
-    const int availablePoints = static_cast<int>(refMarkers.size());
+    auto countCandidates = [&]() {
+        return static_cast<int>(std::count_if(refEntries.begin(), refEntries.end(), [](const RefEntry &e) {
+            return e.source != RefSource::Manual && !e.removed;
+        }));
+    };
+
+    const int availablePoints = countCandidates();
     const int initialN = std::min(std::max(2, availablePoints), std::max(2, s_lastUsedPoints));
 
     QHBoxLayout *pointsTopRow = new QHBoxLayout();
@@ -1038,6 +1196,8 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     spinNumPoints->setRange(2, std::max(20, availablePoints));
     spinNumPoints->setValue(initialN);
     spinNumPoints->setFixedWidth(80);
+    spinNumPoints->setToolTip(QString("%1 point(s) available from fitted peaks / markers; "
+                                      "extra rows are blank for manual entry").arg(availablePoints));
 
     QLabel *lblPolyOrder = new QLabel("Polynomial Order:", tabPoints);
     QComboBox *comboPolyOrder = new QComboBox(tabPoints);
@@ -1065,97 +1225,169 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     pointsScroll->setWidget(pointsRowsWidget);
     tabPointsLayout->addWidget(pointsScroll, 1);
 
+    // Currently displayed rows; each row is bound to one entry in refEntries, so channel and
+    // energy always travel together when the rows are re-sorted.
     struct PointRow {
-        QWidget *container;
+        int        entryIdx;
+        QWidget   *container;
         QLineEdit *chEdit;
         QLineEdit *enEdit;
-        QLabel *resLabel;
-        bool userEditedCh{false};
-        bool userEditedEn{false};
+        QLabel    *resLabel;
     };
     std::vector<PointRow> pointRows;
     std::vector<double> regCoeffs = { 0.0, 1.0 };
     bool regValid = false;
 
-    auto updatePointRows = [&](int n) {
-        std::vector<Float_t> sorted = refMarkers;
-        if (static_cast<int>(sorted.size()) > n) {
-            sorted.assign(sorted.end() - n, sorted.end());
+    // Copies the text currently in the row widgets back into refEntries.
+    auto syncPointsFromWidgets = [&]() {
+        for (const PointRow &r : pointRows) {
+            RefEntry &e = refEntries[r.entryIdx];
+            e.energy = r.enEdit->text().trimmed();
+            bool ok = false;
+            const double ch = r.chEdit->text().trimmed().toDouble(&ok);
+            e.hasChannel = ok;
+            if (ok) e.channel = ch;
         }
-        std::sort(sorted.begin(), sorted.end());
+    };
 
-        while (static_cast<int>(pointRows.size()) < n) {
-            int idx = static_cast<int>(pointRows.size());
+    // Selects N entries: the most recent non-removed candidates first, then manual rows
+    // (created on demand) to make up the count. Rows with a channel are sorted ascending;
+    // blank manual rows go last.
+    auto selectPointEntries = [&](int n) {
+        std::vector<int> sel;
+        for (int i = static_cast<int>(refEntries.size()) - 1; i >= 0 && static_cast<int>(sel.size()) < n; --i) {
+            if (refEntries[i].source != RefSource::Manual && !refEntries[i].removed) sel.push_back(i);
+        }
+        for (int i = 0; i < static_cast<int>(refEntries.size()) && static_cast<int>(sel.size()) < n; ++i) {
+            if (refEntries[i].source == RefSource::Manual && !refEntries[i].removed) sel.push_back(i);
+        }
+        while (static_cast<int>(sel.size()) < n) {
+            refEntries.push_back({RefSource::Manual, 0.0, false, QString(), false});
+            sel.push_back(static_cast<int>(refEntries.size()) - 1);
+        }
+        std::stable_sort(sel.begin(), sel.end(), [&](int a, int b) {
+            const RefEntry &ea = refEntries[a];
+            const RefEntry &eb = refEntries[b];
+            if (ea.hasChannel != eb.hasChannel) return ea.hasChannel;
+            return ea.hasChannel && ea.channel < eb.channel;
+        });
+        return sel;
+    };
+
+    std::function<void()> rebuildPointRows;
+    // Defers a rebuild to the event loop so a row widget is never deleted inside its own signal.
+    auto schedulePointRebuild = [&]() {
+        QTimer::singleShot(0, &dialog, [&]() { rebuildPointRows(); });
+    };
+
+    rebuildPointRows = [&]() {
+        syncPointsFromWidgets();
+        for (const PointRow &r : pointRows) {
+            r.container->hide();
+            r.container->deleteLater();
+        }
+        pointRows.clear();
+
+        const std::vector<int> sel = selectPointEntries(spinNumPoints->value());
+        for (int row = 0; row < static_cast<int>(sel.size()); ++row) {
+            const int entryIdx = sel[row];
+            const RefEntry &e = refEntries[entryIdx];
+
             QWidget *w = new QWidget(pointsRowsWidget);
             QHBoxLayout *h = new QHBoxLayout(w);
             h->setContentsMargins(0, 2, 0, 2);
             h->setSpacing(10);
 
-            QLabel *lbl = new QLabel(QString("Point %1:").arg(idx + 1), w);
+            QLabel *lbl = new QLabel(QString("Point %1:").arg(row + 1), w);
             lbl->setFixedWidth(70);
             lbl->setStyleSheet(QString("color: %1; font-weight: bold;").arg(accentHex));
 
+            QString srcText, srcTip;
+            switch (e.source) {
+                case RefSource::Fit:       srcText = "fit";    srcTip = "Fitted peak centroid (AG / Ctrl+Click / CV)"; break;
+                case RefSource::Marker:    srcText = "marker"; srcTip = "Spacebar marker (integer channel)"; break;
+                case RefSource::GaussSeed: srcText = "G mark"; srcTip = "Gauss seed marker (G)"; break;
+                case RefSource::Manual:    srcText = "manual"; srcTip = "Manually entered point"; break;
+            }
+            QLabel *lSrc = new QLabel(srcText, w);
+            lSrc->setFixedWidth(55);
+            lSrc->setToolTip(srcTip);
+
             QLabel *lCh = new QLabel("Channel:", w);
-            QLineEdit *eCh = new QLineEdit(w);
+            QLineEdit *eCh = new QLineEdit(e.hasChannel ? QString::number(e.channel, 'f', 2) : QString(), w);
             eCh->setFixedWidth(120);
+            QDoubleValidator *chValidator = new QDoubleValidator(eCh);
+            chValidator->setNotation(QDoubleValidator::StandardNotation);
+            chValidator->setLocale(QLocale::c());
+            eCh->setValidator(chValidator);
 
             QLabel *lEn = new QLabel("Energy (keV):", w);
-            QLineEdit *eEn = new QLineEdit(w);
+            QLineEdit *eEn = new QLineEdit(e.energy, w);
             eEn->setFixedWidth(135);
+
+            QPushButton *btnRemove = new QPushButton(QString::fromUtf8("✕"), w);
+            btnRemove->setFixedWidth(34);
+            btnRemove->setAutoDefault(false);
+            btnRemove->setToolTip("Remove this point");
 
             QLabel *lRes = new QLabel("", w);
             lRes->setMinimumWidth(115);
             lRes->setStyleSheet(QString("color: %1; font-family: monospace;").arg(Design::getDialogTextColor().name()));
 
-            QObject::connect(eCh, &QLineEdit::textEdited, [&pointRows, &regValid, idx]() {
-                if (idx < static_cast<int>(pointRows.size())) pointRows[idx].userEditedCh = true;
+            // Energy edits stay attached to this entry.
+            QObject::connect(eEn, &QLineEdit::textEdited, [&refEntries, &regValid, entryIdx](const QString &t) {
+                refEntries[entryIdx].energy = t.trimmed();
                 regValid = false;
             });
-            QObject::connect(eEn, &QLineEdit::textEdited, [&pointRows, &regValid, idx]() {
-                if (idx < static_cast<int>(pointRows.size())) pointRows[idx].userEditedEn = true;
-                regValid = false;
+            QObject::connect(eCh, &QLineEdit::textEdited, [&regValid]() { regValid = false; });
+
+            // Channel edits: store, offer a remembered energy if the row has none, then re-sort.
+            QObject::connect(eCh, &QLineEdit::editingFinished, [&, entryIdx, eCh]() {
+                bool ok = false;
+                const double ch = eCh->text().trimmed().toDouble(&ok);
+                const RefEntry &cur = refEntries[entryIdx];
+                if (!ok || (cur.hasChannel && std::abs(ch - cur.channel) < 1e-9)) return;
+                syncPointsFromWidgets();
+                if (refEntries[entryIdx].energy.isEmpty()) {
+                    const double rememberedEn = lookupRememberedEnergy(ch);
+                    if (rememberedEn > 0.0) refEntries[entryIdx].energy = formatCalEnergy(rememberedEn);
+                }
+                schedulePointRebuild();
+            });
+
+            // Remove: drop this point and shrink N by one (never below 2). At N = 2, the next
+            // older candidate (or a blank manual row) takes its place.
+            QObject::connect(btnRemove, &QPushButton::clicked, [&, entryIdx]() {
+                syncPointsFromWidgets();
+                refEntries[entryIdx].removed = true;
+                const int newN = std::max(2, spinNumPoints->value() - 1);
+                {
+                    const QSignalBlocker blocker(spinNumPoints);
+                    spinNumPoints->setRange(2, std::max(20, countCandidates()));
+                    spinNumPoints->setValue(newN);
+                }
+                schedulePointRebuild();
             });
 
             h->addWidget(lbl);
+            h->addWidget(lSrc);
             h->addWidget(lCh);
             h->addWidget(eCh);
             h->addWidget(lEn);
             h->addWidget(eEn);
+            h->addWidget(btnRemove);
             h->addWidget(lRes);
             h->addStretch(1);
 
             pointsRowsLayout->insertWidget(pointsRowsLayout->count() - 1, w);
-            pointRows.push_back({w, eCh, eEn, lRes, false, false});
-        }
-
-        for (int i = 0; i < static_cast<int>(pointRows.size()); ++i) {
-            if (i < n) {
-                pointRows[i].container->show();
-                if (!pointRows[i].userEditedCh) {
-                    if (i < static_cast<int>(sorted.size())) {
-                        pointRows[i].chEdit->setText(QString::number(sorted[i], 'f', 2));
-                    } else {
-                        pointRows[i].chEdit->clear();
-                    }
-                }
-                if (!pointRows[i].userEditedEn) {
-                    if (i < static_cast<int>(s_rememberedEnergies.size()) && s_rememberedEnergies[i] > 0.0) {
-                        pointRows[i].enEdit->setText(QString::number(s_rememberedEnergies[i], 'f', 2));
-                    } else {
-                        pointRows[i].enEdit->clear();
-                    }
-                }
-                pointRows[i].resLabel->clear();
-            } else {
-                pointRows[i].container->hide();
-            }
+            pointRows.push_back({entryIdx, w, eCh, eEn, lRes});
         }
         regValid = false;
     };
 
-    updatePointRows(initialN);
-    QObject::connect(spinNumPoints, QOverload<int>::of(&QSpinBox::valueChanged), [&](int v) {
-        updatePointRows(v);
+    rebuildPointRows();
+    QObject::connect(spinNumPoints, QOverload<int>::of(&QSpinBox::valueChanged), [&](int) {
+        rebuildPointRows();
     });
     QObject::connect(comboPolyOrder, QOverload<int>::of(&QComboBox::currentIndexChanged), [&](int) {
         regValid = false;
@@ -1170,7 +1402,9 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     tabPointsLayout->addWidget(btnCalcReg);
 
     auto computeRegression = [&]() -> bool {
-        const int n = spinNumPoints->value();
+        // Bring the rows in line with the spinbox first (a deferred rebuild may still be pending).
+        if (static_cast<int>(pointRows.size()) != spinNumPoints->value()) rebuildPointRows();
+        const int n = static_cast<int>(pointRows.size());
         const int degree = comboPolyOrder->currentData().toInt();
         if (n < degree + 1) {
             lblRegResult->setText(
@@ -1261,7 +1495,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
 
         regCoeffs = coeffs;
         regValid = true;
-        s_rememberedEnergies = ens;
+        rememberCalibrationPoints(chs, ens);
         s_lastUsedPoints = n;
 
         // Compute per-point residuals dE = E_lit - E_calc and RMS residual

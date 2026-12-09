@@ -21,10 +21,10 @@
 #include <QMessageBox>
 #include <QFile>
 #include <QTextStream>
-#include "Design.h"
 #include "NuFileDialog.h"
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 AutoCalibDialog::AutoCalibDialog(QMainCanvas *mainCanvas, QWidget *parent)
     : QDialog(parent), m_mainCanvas(mainCanvas)
@@ -40,42 +40,47 @@ AutoCalibDialog::AutoCalibDialog(QMainCanvas *mainCanvas, QWidget *parent)
 
 void AutoCalibDialog::initIsotopes()
 {
-    // Standard multi-line calibration sources (legacy Xtrackn catalog; 1-line 137Cs omitted since >=2 lines are required)
+    // Standard multi-line calibration sources (line selection from the legacy Xtrackn catalog; 1-line 137Cs omitted since >=2 lines are required)
+    // Energies and uncertainties from NNDC NuDat 3 (ENSDF), retrieved 2026-12-09.
+    // 226Ra entry uses the 226Ra line plus its in-equilibrium daughters 214Pb and 214Bi.
+    // 22Na 511 keV is annihilation radiation (electron rest energy), not an ENSDF gamma line.
     m_isotopes = {
         { "60Co  (1173.2, 1332.5 keV)",
           { 1173.228, 1332.492 }, { 0.003, 0.004 } },
 
         { "152Eu (121.8, 244.7, 344.3, 778.9, 964.1, 1112.1, 1408.0 keV)",
-          { 121.7817, 244.6975, 344.2785, 411.1165, 443.965, 778.9045, 867.378, 964.079, 1085.869, 1089.737, 1112.076, 1299.142, 1408.013 },
-          { 0.0003, 0.0008, 0.0017, 0.008, 0.006, 0.009, 0.030, 0.034, 0.034, 0.034, 0.070, 0.035, 0.035 } },
+          { 121.7817, 244.6974, 344.2785, 411.1165, 443.9606, 778.9045, 867.380, 964.057, 1085.837, 1089.737, 1112.076, 1299.142, 1408.013 },
+          { 0.0003, 0.0008, 0.0012, 0.0012, 0.0016, 0.0024, 0.003, 0.005, 0.010, 0.005, 0.003, 0.008, 0.003 } },
 
-        { "133Ba (53.2, 79.6, 81.0, 160.6, 223.1, 276.4, 302.9, 356.0, 383.9 keV)",
-          { 53.156, 79.623, 80.999, 160.609, 223.116, 276.404, 302.858, 356.014, 383.859 },
-          { 0.005, 0.005, 0.004, 0.025, 0.035, 0.007, 0.005, 0.009, 0.009 } },
+        // 79.6 keV omitted: weak (~2.6%) and unresolved from the strong 81.0 keV line, so the
+        // peak search finds a single 81.0 keV peak that 79.6 keV could otherwise claim.
+        { "133Ba (53.2, 81.0, 160.6, 223.2, 276.4, 302.9, 356.0, 383.8 keV)",
+          { 53.1622, 80.9979, 160.6120, 223.2368, 276.3989, 302.8508, 356.0129, 383.8485 },
+          { 0.0006, 0.0011, 0.0016, 0.0013, 0.0012, 0.0005, 0.0007, 0.0012 } },
 
-        { "88Y   (898.0, 1836.1, 2734.1 keV)",
-          { 898.045, 1836.062, 2734.087 }, { 0.012, 0.025, 0.030 } },
+        { "88Y   (898.0, 1836.1, 2734.0 keV)",
+          { 898.042, 1836.063, 2734.0 }, { 0.003, 0.012, 0.5 } },
 
         { "22Na  (511.0, 1274.5 keV)",
-          { 511.006, 1274.545 }, { 0.001, 0.017 } },
+          { 510.999, 1274.537 }, { 0.001, 0.007 } },
 
-        { "56Co  (846.8, 1238.3, ..., 3547.9 keV)",
-          { 846.771, 977.373, 1037.840, 1175.102, 1238.282, 1360.215, 1771.351, 2015.181, 2034.755, 2598.459, 3009.596, 3201.962, 3253.416, 3272.990, 3451.152, 3547.925 },
-          { 0.004, 0.004, 0.006, 0.016, 0.017, 0.07, 0.026, 0.028, 0.029, 0.033, 0.046, 0.046, 0.045, 0.045, 0.047, 0.061 } },
+        { "56Co  (846.8, 1238.3, ..., 3548.1 keV)",
+          { 846.770, 977.372, 1037.843, 1175.101, 1238.288, 1360.212, 1771.357, 2015.215, 2034.791, 2598.500, 3009.645, 3202.029, 3253.503, 3273.079, 3451.232, 3548.05 },
+          { 0.002, 0.005, 0.004, 0.004, 0.003, 0.004, 0.004, 0.005, 0.005, 0.004, 0.004, 0.008, 0.004, 0.004, 0.004, 0.06 } },
 
         { "57Co  (14.4, 122.1, 136.5 keV)",
-          { 14.4130, 122.0614, 136.4743 }, { 0.0003, 0.0001, 0.0003 } },
+          { 14.4129, 122.06065, 136.47356 }, { 0.0006, 0.00012, 0.00029 } },
 
-        { "134Cs (475.4, 563.3, 569.3, 604.7, 795.8, 801.9, 1038.5, 1167.9, 1365.2 keV)",
-          { 475.36, 563.27, 569.30, 604.68, 795.78, 801.86, 1038.53, 1167.89, 1365.17 },
-          { 0.05, 0.05, 0.03, 0.02, 0.02, 0.03, 0.05, 0.06, 0.10 } },
+        { "134Cs (475.4, 563.2, 569.3, 604.7, 795.9, 802.0, 1038.6, 1168.0, 1365.2 keV)",
+          { 475.365, 563.246, 569.331, 604.721, 795.864, 801.953, 1038.610, 1167.968, 1365.185 },
+          { 0.002, 0.005, 0.003, 0.002, 0.004, 0.004, 0.007, 0.005, 0.007 } },
 
-        { "226Ra (186.2, 242.0, 295.2, 351.9, 609.3, ..., 2447.8 keV)",
-          { 186.211, 241.981, 295.213, 351.921, 609.312, 768.356, 934.061, 1120.287, 1238.110, 1377.669, 1509.228, 1729.595, 1764.494, 1847.420, 2118.551, 2204.215, 2447.810 },
-          { 0.010, 0.008, 0.008, 0.008, 0.007, 0.010, 0.012, 0.010, 0.012, 0.012, 0.015, 0.015, 0.014, 0.025, 0.030, 0.040, 0.100 } },
+        { "226Ra (186.2, 242.0, 295.2, 351.9, 609.3, ..., 2447.7 keV)",
+          { 186.211, 241.995, 295.224, 351.9320, 609.321, 768.360, 934.056, 1120.294, 1238.122, 1377.669, 1509.211, 1729.595, 1764.491, 1847.433, 2118.513, 2204.10, 2447.69 },
+          { 0.013, 0.004, 0.002, 0.0021, 0.007, 0.007, 0.008, 0.006, 0.010, 0.012, 0.010, 0.015, 0.014, 0.017, 0.025, 0.04, 0.03 } },
 
         { "241Am (26.3, 59.5 keV)",
-          { 26.345, 59.537 }, { 0.001, 0.001 } }
+          { 26.3446, 59.5409 }, { 0.0002, 0.0001 } }
     };
 }
 
@@ -134,7 +139,7 @@ void AutoCalibDialog::setupUI()
     mainLayout->addWidget(grpRef);
 
     // 2. Gain & Search Constraints
-    QGroupBox *grpConstraints = new QGroupBox(tr("2. Calibration Gain Window & Search Limits"), this);
+    QGroupBox *grpConstraints = new QGroupBox(tr("2. Calibration Gain Window && Search Limits"), this);
     QGridLayout *constGrid = new QGridLayout(grpConstraints);
     constGrid->setSpacing(6);
 
@@ -158,8 +163,9 @@ void AutoCalibDialog::setupUI()
 
     QLabel *lblSigma = new QLabel(tr("Peak Sigma (ch):"), grpConstraints);
     m_spinSigma = new QDoubleSpinBox(grpConstraints);
-    m_spinSigma->setRange(0.5, 50.0);
+    m_spinSigma->setRange(1.0, 50.0);   // ROOT TSpectrum::Search rejects sigma < 1
     m_spinSigma->setValue(2.5);
+    m_spinSigma->setToolTip(tr("Expected peak standard deviation in channels (minimum 1.0 ch)"));
 
     QLabel *lblThresh = new QLabel(tr("Peak Threshold (%):"), grpConstraints);
     m_spinThreshold = new QDoubleSpinBox(grpConstraints);
@@ -184,7 +190,7 @@ void AutoCalibDialog::setupUI()
     mainLayout->addWidget(grpConstraints);
 
     // 3. Peak Matches Preview Table
-    QGroupBox *grpMatches = new QGroupBox(tr("3. Detected Peaks & Matched Reference Lines"), this);
+    QGroupBox *grpMatches = new QGroupBox(tr("3. Detected Peaks && Matched Reference Lines"), this);
     QVBoxLayout *matchesLayout = new QVBoxLayout(grpMatches);
 
     m_tableMatches = new QTableWidget(grpMatches);
@@ -195,7 +201,7 @@ void AutoCalibDialog::setupUI()
     matchesLayout->addWidget(m_tableMatches);
 
     QHBoxLayout *actionLayout = new QHBoxLayout();
-    QPushButton *btnSearch = new QPushButton(tr("Search & Match Peaks"), grpMatches);
+    QPushButton *btnSearch = new QPushButton(tr("Search && Match Peaks"), grpMatches);
     btnSearch->setFont(dlgFont);
     connect(btnSearch, &QPushButton::clicked, this, &AutoCalibDialog::runSearchAndMatch);
 
@@ -235,11 +241,6 @@ void AutoCalibDialog::onSourceTypeChanged()
     m_editFilePath->setEnabled(m_radioFile->isChecked());
 }
 
-void AutoCalibDialog::onSourceSelected(int)
-{
-    // Ready
-}
-
 void AutoCalibDialog::onBrowseFile()
 {
     QString remotePath;
@@ -274,11 +275,15 @@ std::vector<double> AutoCalibDialog::getSelectedReferenceEnergies() const
         QFile file(m_editFilePath->text());
         if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
             QTextStream in(&file);
+            // One energy per line; the first number is used, so extra columns (uncertainty,
+            // intensity, ...) are ignored. Lines starting with '#' or '!' are comments.
+            static const QRegExp sep("[,;\\s]+");
             while (!in.atEnd()) {
-                QString line = in.readLine().trimmed();
-                if (line.isEmpty() || line.startsWith("#")) continue;
+                const QString line = in.readLine().trimmed();
+                if (line.isEmpty() || line.startsWith('#') || line.startsWith('!')) continue;
+                const QString first = line.section(sep, 0, 0, QString::SectionSkipEmpty);
                 bool ok = false;
-                double v = line.toDouble(&ok);
+                const double v = first.toDouble(&ok);
                 if (ok && v > 0.0) {
                     energies.push_back(v);
                 }
@@ -287,6 +292,7 @@ std::vector<double> AutoCalibDialog::getSelectedReferenceEnergies() const
     }
 
     std::sort(energies.begin(), energies.end());
+    energies.erase(std::unique(energies.begin(), energies.end()), energies.end());
     return energies;
 }
 
@@ -325,80 +331,114 @@ void AutoCalibDialog::runSearchAndMatch()
     const double k1Min   = m_spinMinSlope->value();
     const double k1Max   = m_spinMaxSlope->value();
     const double k0Max   = m_spinMaxOffset->value();
+    if (k1Min > k1Max) {
+        m_lblResultStatus->setText(tr("Min Slope (%1 keV/ch) is larger than Max Slope (%2 keV/ch).")
+            .arg(k1Min, 0, 'f', 3).arg(k1Max, 0, 'f', 3));
+        m_btnApply->setEnabled(false);
+        return;
+    }
 
     const std::size_t nRene  = refEnergies.size();
     const std::size_t nPeaks = detected.size();
 
-    // 2. Combinatorial Point-Matching with 1-to-1 assignment and height/residual tie-breaking
+    std::vector<double> peakCh(nPeaks);
+    for (std::size_t p = 0; p < nPeaks; ++p) peakCh[p] = detected[p].channel;
+
+    // Channel tolerance for associating a reference line with a detected peak
+    const double matchTol = std::max(3.0, sigma * 2.0);
+
+    // Scores a trial calibration E = a0 + a1*ch. Every (reference, peak) pair within matchTol is
+    // collected (peaks located by binary search on the sorted channels), then pairs are assigned
+    // 1-to-1 closest-first, so a weak line can never claim a peak that sits closer to another line.
+    struct TrialScore {
+        int nFound = 0;
+        double sumHeight = 0.0;
+        double sumSqChErr = 0.0;
+        std::vector<std::pair<int, int>> matches; // <peakIdx, reneIdx>
+    };
+    std::vector<std::tuple<double, int, int>> candPairs; // <|diff|, reneIdx, peakIdx>
+    std::vector<char> peakUsed(nPeaks), refUsed(nRene);
+    auto scoreTrial = [&](double a0, double a1, TrialScore &out) {
+        candPairs.clear();
+        for (std::size_t r = 0; r < nRene; ++r) {
+            const double expCh = (refEnergies[r] - a0) / a1;
+            auto it = std::lower_bound(peakCh.begin(), peakCh.end(), expCh - matchTol);
+            for (; it != peakCh.end() && *it <= expCh + matchTol; ++it) {
+                candPairs.emplace_back(std::abs(*it - expCh), static_cast<int>(r),
+                                       static_cast<int>(it - peakCh.begin()));
+            }
+        }
+        std::sort(candPairs.begin(), candPairs.end());
+        std::fill(peakUsed.begin(), peakUsed.end(), 0);
+        std::fill(refUsed.begin(), refUsed.end(), 0);
+        out.nFound = 0;
+        out.sumHeight = 0.0;
+        out.sumSqChErr = 0.0;
+        out.matches.clear();
+        for (const auto &cp : candPairs) {
+            const double diff = std::get<0>(cp);
+            const int r = std::get<1>(cp);
+            const int p = std::get<2>(cp);
+            if (refUsed[r] || peakUsed[p]) continue;
+            refUsed[r] = 1;
+            peakUsed[p] = 1;
+            out.nFound++;
+            out.sumHeight += detected[p].height;
+            out.sumSqChErr += diff * diff;
+            out.matches.push_back({p, r});
+        }
+    };
+
+    // 2. Combinatorial point matching: every pair of reference lines (i1 < i2) is anchored on
+    //    every pair of peaks (j1 < j2) whose spacing yields a slope inside [k1Min, k1Max].
+    //    The admissible j2 range is found by binary search, so impossible pairs are never scored.
     int maxFound = 0;
     double bestA0 = 0.0;
     double bestA1 = 1.0;
     double bestSumHeight = -1.0;
     double bestRmsCh = 1e18;
-
     std::vector<std::pair<int, int>> bestMatches; // <peakIdx, reneIdx>
+    TrialScore trial;
 
-    for (std::size_t i1 = 0; i1 < nRene - 1; ++i1) {
-        for (std::size_t i2 = nRene - 1; i2 > i1; --i2) {
-            for (std::size_t j1 = 0; j1 < nPeaks - 1; ++j1) {
-                for (std::size_t j2 = nPeaks - 1; j2 > j1; --j2) {
-                    const double dCh = detected[j2].channel - detected[j1].channel;
+    for (std::size_t i1 = 0; i1 + 1 < nRene; ++i1) {
+        for (std::size_t i2 = i1 + 1; i2 < nRene; ++i2) {
+            const double dE = refEnergies[i2] - refEnergies[i1];
+            if (dE <= 0.0) continue;
+            for (std::size_t j1 = 0; j1 + 1 < nPeaks; ++j1) {
+                const double ch1 = peakCh[j1];
+                auto lo = std::lower_bound(peakCh.begin() + j1 + 1, peakCh.end(), ch1 + dE / k1Max);
+                auto hi = std::upper_bound(lo, peakCh.end(), ch1 + dE / k1Min);
+                for (auto it = lo; it != hi; ++it) {
+                    const double dCh = *it - ch1;
                     if (dCh <= 0.0) continue;
 
-                    const double a1 = (refEnergies[i2] - refEnergies[i1]) / dCh;
+                    const double a1 = dE / dCh;
                     if (a1 < k1Min || a1 > k1Max) continue;
 
-                    const double a0 = refEnergies[i1] - a1 * detected[j1].channel;
+                    const double a0 = refEnergies[i1] - a1 * ch1;
                     if (std::abs(a0) > k0Max) continue;
 
-                    // Test all reference energies under trial calibration (a0, a1) with 1-to-1 peak matching
-                    int nFound = 0;
-                    double sumHeight = 0.0;
-                    double sumSqChErr = 0.0;
-                    std::vector<bool> peakUsed(nPeaks, false);
-                    std::vector<std::pair<int, int>> curMatches;
+                    scoreTrial(a0, a1, trial);
+                    if (trial.nFound < 2) continue;
 
-                    for (std::size_t r = 0; r < nRene; ++r) {
-                        const double expCh = (refEnergies[r] - a0) / a1;
-                        int closestPeak = -1;
-                        double minDiff = 1e9;
-                        for (std::size_t p = 0; p < nPeaks; ++p) {
-                            if (peakUsed[p]) continue;
-                            const double diff = std::abs(detected[p].channel - expCh);
-                            if (diff < minDiff) {
-                                minDiff = diff;
-                                closestPeak = static_cast<int>(p);
-                            }
-                        }
-
-                        if (closestPeak >= 0 && minDiff <= std::max(3.0, sigma * 2.0)) {
-                            peakUsed[closestPeak] = true;
-                            nFound++;
-                            sumHeight += detected[closestPeak].height;
-                            sumSqChErr += minDiff * minDiff;
-                            curMatches.push_back({ closestPeak, static_cast<int>(r) });
-                        }
-                    }
-
-                    if (nFound < 2) continue;
-                    const double rmsCh = std::sqrt(sumSqChErr / static_cast<double>(nFound));
-                    bool isBetter = (nFound > maxFound);
-                    if (!isBetter && nFound == maxFound) {
-                        if (nFound == 2) {
-                            isBetter = (sumHeight > bestSumHeight);
+                    const double rmsCh = std::sqrt(trial.sumSqChErr / static_cast<double>(trial.nFound));
+                    bool isBetter = (trial.nFound > maxFound);
+                    if (!isBetter && trial.nFound == maxFound) {
+                        if (trial.nFound == 2) {
+                            isBetter = (trial.sumHeight > bestSumHeight);
                         } else {
                             isBetter = (rmsCh < bestRmsCh - 1e-6) ||
-                                       (std::abs(rmsCh - bestRmsCh) <= 1e-6 && sumHeight > bestSumHeight);
+                                       (std::abs(rmsCh - bestRmsCh) <= 1e-6 && trial.sumHeight > bestSumHeight);
                         }
                     }
 
                     if (isBetter) {
-                        maxFound = nFound;
+                        maxFound = trial.nFound;
                         bestA0 = a0;
                         bestA1 = a1;
-                        bestSumHeight = sumHeight;
+                        bestSumHeight = trial.sumHeight;
                         bestRmsCh = rmsCh;
-                        bestMatches = curMatches;
+                        bestMatches = trial.matches;
                     }
                 }
             }

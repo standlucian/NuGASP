@@ -152,10 +152,11 @@ void QMainCanvas::addSpaceBarMarker(Int_t x, Int_t y)
 {
     int ch = getChannelFromClick(x, y);
 
-    // Record the channel in spacebar, zoom, and calibration marker collections
+    // Record the channel in spacebar and zoom marker collections. Spacebar markers are
+    // offered to Cal2P / DK separately (only when fewer than two fitted peaks exist),
+    // so they are not added to the fitted-centroid history puncte_calib2p.
     spacebar_markers.push_back(static_cast<Double_t>(ch));
     zoom_markers.push_back(static_cast<Double_t>(ch));
-    puncte_calib2p.push_back(static_cast<Float_t>(ch));
 
     TH1F *hist = HijF[SelectedElement_i][SelectedElement_j];
     Double_t yMin = 0.0, yMax = 100.0;

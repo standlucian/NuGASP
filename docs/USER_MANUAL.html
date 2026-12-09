@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NuTrackN User Manual (Version 2.0.8)</title>
+  <title>NuTrackN User Manual (Version 2.1.2)</title>
   
   <!-- KaTeX for rendering formulas -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -342,7 +342,7 @@
           color: #64748b;
         }
         @bottom-right {
-          content: "NuTrackN User Manual (v2.0.8)";
+          content: "NuTrackN User Manual (v2.1.2)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -359,7 +359,7 @@
           color: #64748b;
         }
         @bottom-left {
-          content: "NuTrackN User Manual (v2.0.8)";
+          content: "NuTrackN User Manual (v2.1.2)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -513,7 +513,7 @@
   <div class="container">
     <div class="title-page">
 <h1>NuTrackN (NuGASP) Official User Manual</h1>
-<p><strong>Version 2.0.8</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
+<p><strong>Version 2.1.2</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
 <strong>Architecture</strong>: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine<br />
 <strong>Quick Help Shortcut</strong>: Press <strong><code>H</code></strong> or <strong><code>?</code></strong> (or <strong><code>F1</code></strong>) on the spectrum canvas at any time.</p>
 </div>
@@ -521,7 +521,7 @@
 <div class="inside-cover-page">
   <div class="colophon">
     <div class="colophon-title">NuTrackN Official User Manual</div>
-    <div class="colophon-meta">Release Version 2.0.8 (2026 Edition)</div>
+    <div class="colophon-meta">Release Version 2.1.2 (2026 Edition)</div>
 
     <div class="colophon-block">
       <strong>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</strong><br>
@@ -542,7 +542,7 @@
 
     <div class="colophon-block">
       <strong>Standard Academic Citation:</strong><br>
-      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.0.8, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
+      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.2, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
     </div>
 
     <div class="colophon-notice">
@@ -861,13 +861,13 @@ NuTrackN keyboard commands are executed directly on the interactive spectrum can
 <p>If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:</p>
 <blockquote>
 <p><strong>Text Citation:</strong><br />
-L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.0.8, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
+L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.2, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
 </blockquote>
 <pre><code class="language-bibtex">@misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.0.8},
+  version      = {2.1.2},
   institution  = {Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -1092,9 +1092,8 @@ make -j$(nproc)
 </ul>
 </li>
 <li><strong>Perform an Instant 2-Point Calibration (<code>K</code>)</strong>:<ul>
-<li>Press <strong><code>K</code></strong> to enter fast two-point energy calibration mode.</li>
-<li>Click the centroid of a known low-energy peak and enter its literature energy in keV (e.g., $121.78$).</li>
-<li>Click the centroid of a high-energy peak and enter its literature energy in keV (e.g., $1408.01$).</li>
+<li>Hover near a known low-energy peak and press <strong><code>R</code></strong>, then hover near a known high-energy peak and press <strong><code>R</code></strong> again (e.g., the $^{152}\text{Eu}$ lines at $121.78$ and $1408.01$ keV).</li>
+<li>Press <strong><code>K</code></strong>. NuTrackN snaps each <code>R</code> marker to the true local peak apex within $\pm 15$ channels and prompts you for the two literature energies in keV.</li>
 <li>The X-axis instantly switches from raw channel numbers to calibrated <strong>Energy (keV)</strong> across all axes, markers, and HUD readouts!</li>
 </ul>
 </li>
@@ -1211,7 +1210,7 @@ cat ~/.ssh/id_ed25519.pub | ssh user@192.168.1.xxx "mkdir -p ~/.ssh &amp;&amp; c
 <li><strong>2D Compressed Coincidence Matrices (<code>.cmat</code>)</strong>:<ul>
 <li>High-density symmetrized $\gamma$-$\gamma$ coincidence matrices from the GASP / GASPware analysis suite.</li>
 <li>Handled directly by NuTrackN's integrated C matrix compression library (<code>complib</code>).</li>
-<li>Registered as NuTrackN's official OS desktop file association (<code>application/x-gasp-matrix</code>). Double-clicking a <code>.cmat</code> file in your desktop file manager opens it directly in NuTrackN.</li>
+<li>Registered as NuTrackN's official OS desktop file association (<code>application/x-cmat</code>). Double-clicking a <code>.cmat</code> file in your desktop file manager opens it directly in NuTrackN.</li>
 </ul>
 </li>
 <li><strong>1D Binary Spectra (Raw Streams / Unheadered)</strong>:<ul>
@@ -1460,7 +1459,7 @@ Because raw binary and ASCII spectrum files do not contain format headers, the <
 <h3 id="47-automated-peak-search--labeling-cp-mp-zp">4.7 Automated Peak Search &amp; Labeling (<code>CP</code>, <code>MP</code>, <code>ZP</code>)</h3>
 <p>For rapid visual identification of all prominent photopeaks in the currently visible spectrum window, NuTrackN integrates CERN ROOT's deconvolution-based peak finder (<code>TSpectrum::Search</code>):</p>
 <ul>
-<li><strong>Run Peak Search (<code>CP</code>)</strong>: Scans the currently displayed X-axis range using the active <strong><code>Sigma</code></strong> (expected peak dispersion in channels, default <code>2.50</code>) and <strong><code>Threshold (%)</code></strong> (minimum peak height as a percentage of the tallest peak in the visible window, default <code>5.0%</code>) parameters. NuTrackN draws vertical tick marks directly atop each peak's local maximum along with energy (or channel, if uncalibrated) labels, records a summary in the session disk log, and opens the floating <strong>Peak Search</strong> dialog in the top-right corner of the canvas.</li>
+<li><strong>Run Peak Search (<code>CP</code>)</strong>: Scans the currently displayed X-axis range using the active <strong><code>Sigma</code></strong> (expected peak dispersion in channels, default <code>2.50</code>, minimum <code>1.0</code>—a limit of ROOT's <code>TSpectrum</code>) and <strong><code>Threshold (%)</code></strong> (minimum peak height as a percentage of the tallest peak in the visible window, default <code>5.0%</code>) parameters. NuTrackN draws vertical tick marks directly atop each peak's local maximum along with energy (or channel, if uncalibrated) labels, records a summary in the session disk log, and opens the floating <strong>Peak Search</strong> dialog in the top-right corner of the canvas.</li>
 <li><strong>Live Tuning</strong>: Adjusting <strong><code>Sigma (ch)</code></strong> or <strong><code>Threshold (%)</code></strong> inside the floating dialog automatically re-runs the peak search after a short debounce so you can suppress noise peaks or resolve tighter doublets interactively.</li>
 <li><strong>Redraw / Clear (<code>MP</code> / <code>ZP</code>)</strong>: Press <strong><code>MP</code></strong> to redraw stored peak ticks and labels after a screen refresh (<code>=</code>), or <strong><code>ZP</code></strong> (or click <strong>Clear (Z+P)</strong>) to erase all peak search annotations on the active pad.</li>
 <li><strong>Transfer to Multi-Peak Fitting (<code>Use for Fit</code>)</strong>: Clicking <strong>Use for Fit</strong> inside the <strong>Peak Search</strong> dialog copies all detected peak centroids directly into the Gaussian fit seed list (<code>G</code> markers), ready for <a href="#62-manual--multi-peak-fitting-r-g-b--cv--cg">Section 6.2</a>.</li>
@@ -1571,7 +1570,7 @@ Because raw binary and ASCII spectrum files do not contain format headers, the <
 For publication-grade uncertainties on asymmetric or overlapping peaks, use the full maximum-likelihood Gaussian fit (<strong><code>CG</code> / <code>CV</code></strong> in <a href="#6-advanced-peak-fitting--multiplet-deconvolution">Chapter 6</a>).</p>
 </div>
 <h3 id="55-output-report-logging">5.5 Output Report Logging</h3>
-<p>Use <strong><code>DF</code></strong> (or alias <strong><code>DL</code></strong>, or the checkable <strong><code>Rec</code></strong> toolbar button) to open a destination calculation logfile (prompting <strong>Append / Overwrite / Cancel</strong> if the target file already exists). Every subsequent integration (<strong><code>CI</code></strong>, <strong><code>CJ</code></strong>, <strong><code>AJ</code></strong>) or peak fit (<strong><code>CG</code></strong>, <strong><code>CV</code></strong>, <strong><code>AG</code></strong>) automatically appends a formatted tabular row (<code>Spectrum</code>, <code>Centroid</code>, <code>Width</code>, <code>Gross</code>, <code>Net</code>, <code>Bg</code>, <code>dNet</code>) under a timestamped session header. Use <strong><code>ZF</code></strong> (or <strong><code>ZL</code></strong>, or click <strong><code>● Rec</code></strong> again) to close the file. For full file format and workflow details, see <a href="#38-calculation-logfiles-df--zf--rec-button">Section 3.8: Calculation Logfiles</a>.</p>
+<p>Use <strong><code>DF</code></strong> (or alias <strong><code>DL</code></strong>, or the checkable <strong><code>Rec</code></strong> toolbar button) to open a destination calculation logfile (prompting <strong>Append / Overwrite / Cancel</strong> if the target file already exists). Every subsequent integration (<strong><code>CI</code></strong>, <strong><code>CJ</code></strong>, <strong><code>AJ</code></strong>) or peak fit (<strong><code>CG</code></strong>, <strong><code>CV</code></strong>, <strong><code>AG</code></strong>) automatically appends a formatted tabular row (<code>Centroid</code>, <code>FWHM</code>, <code>Gross</code>, <code>Net</code>, <code>Bkg</code>, <code>Error</code>) under a section header naming the spectrum and unit (<code>ch</code> / <code>keV</code>). Use <strong><code>ZF</code></strong> (or <strong><code>ZL</code></strong>, or click <strong><code>● Rec</code></strong> again) to close the file. For full file format and workflow details, see <a href="#38-calculation-logfiles-df--zf--rec-button">Section 3.8: Calculation Logfiles</a>.</p>
 <p><em>(Note: <code>DF</code>/<code>ZF</code> writes tabular physics calculation results to a user-specified report file. Application status messages, SSH/SFTP diagnostics, and per-session disk logs are managed separately via the </em><em><code>LOG</code></em><em> button; see <a href="#12-diagnostic-logging-output-console--log-management">Chapter 12</a>.)</em></p>
 <hr />
 </section>
@@ -1740,7 +1739,7 @@ $$E(ch) = a_0 + a_1 \cdot ch + a_2 \cdot ch^2 + a_3 \cdot ch^3 + \dots$$</p>
 <p>Calibrated peak widths (Full Width at Half Maximum in keV) are converted directly from channel dispersion at each peak centroid $x_0$ following the XTrackN convention:
 $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\left(x_0 - \frac{\text{FWHM}_{ch}}{2}\right)\right|$$</p>
 <h3 id="72-loading-from-file--manual-coefficient-entry-dk">7.2 Loading from File &amp; Manual Coefficient Entry (<code>DK</code>)</h3>
-<p>If you already have calibration parameters from an earlier experiment or external analysis, press <strong><code>DK</code></strong> (or click <strong><code>Calib</code></strong> on the toolbar) to open the <strong>Energy Calibration Manager</strong> and apply them directly without re-fitting peaks:</p>
+<p>If you already have calibration parameters from an earlier experiment or external analysis, press <strong><code>DK</code></strong> (or click <strong><code>EnCal</code></strong> on the toolbar) to open the <strong>Energy Calibration Manager</strong> and apply them directly without re-fitting peaks:</p>
 <ul>
 <li><strong>Load from File (<code>File Calibration (.mcal / .cal)</code> Tab)</strong>:<ul>
 <li>Click <strong><code>Browse...</code></strong> to load either a <strong>GASP multi-detector <code>.mcal</code> file</strong> (supporting per-detector piecewise polynomial segments) or a <strong>simple <code>.cal</code> / <code>.dat</code> / <code>.txt</code> coefficient table</strong>.</li>
@@ -1765,16 +1764,20 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 </ol>
 </li>
 <li><strong>Toolbar Button (<code>Cal2P</code>) — $N$-Point Linear Regression</strong>:<ol>
-<li>Fit two or more peaks with <strong><code>AG</code></strong> / <strong><code>Ctrl+Click</code></strong> or <strong><code>CV</code></strong> (or place <code>Spacebar</code> markers on peak apexes).</li>
-<li>Click <strong><code>Cal2P</code></strong> on the toolbar to open the <strong>Energy Calibration (1st Order)</strong> dialog. Choose how many recent peaks $N \ge 2$ to include (channel centroids are pre-filled automatically and previously entered energies are remembered across calibrations).</li>
+<li>Fit two or more peaks with <strong><code>AG</code></strong> / <strong><code>Ctrl+Click</code></strong> or <strong><code>CV</code></strong>. <em>(<code>Spacebar</code> markers placed on peak apexes are offered only when fewer than two peaks have been fitted, so zoom markers never mix into a fitted-peak calibration.)</em></li>
+<li>Click <strong><code>Cal2P</code></strong> on the toolbar to open the <strong>Energy Calibration (1st Order)</strong> dialog. Choose how many of the most recent peaks $N \ge 2$ to include; the points are listed in ascending channel order, each tagged <code>fit</code> or <code>marker</code>.<ul>
+<li><strong>Editing &amp; removing points</strong>: Channels can be corrected by hand, and the <strong><code>✕</code></strong> button drops a point (reducing $N$ by one). An energy typed into a row stays attached to that point when $N$ changes or the rows re-sort.</li>
+<li><strong>Remembered energies</strong>: Energies from previous <strong><code>Cal2P</code></strong> / <strong><code>DK</code></strong> calibrations are pre-filled only for points lying at (nearly) the same channel as before (within $\max(3\text{ ch},\ 0.5\%)$), and are shown at full precision (e.g. <code>1173.228</code>).</li>
+</ul>
+</li>
 <li>Click <strong><code>OK</code></strong> to perform an ordinary least-squares linear fit across all $N$ points and apply it to the active spectrum.</li>
 </ol>
 </li>
 </ul>
 <h3 id="74-full-polynomial-calibration-dialog-dk">7.4 Full Polynomial Calibration Dialog (<code>DK</code>)</h3>
-<p>Press <strong><code>DK</code></strong> (or click <strong><code>Calib</code></strong> on the toolbar) and select the <strong><code>Reference Fit (2P / N-Points)</code></strong> tab to fit a multi-point polynomial energy calibration:</p>
+<p>Press <strong><code>DK</code></strong> (or click <strong><code>EnCal</code></strong> on the toolbar) and select the <strong><code>Reference Fit (2P / N-Points)</code></strong> tab to fit a multi-point polynomial energy calibration:</p>
 <ol>
-<li>Choose the <strong>Number of Reference Points</strong> ($N \ge 2$; channels are pre-populated from recent fitted peaks or <code>Spacebar</code> markers when available, and any row can be edited or added manually) and enter the corresponding literature energies $E_{\text{lit}, i}$.</li>
+<li>Choose the <strong>Number of Reference Points</strong> ($N \ge 2$) and enter the corresponding literature energies $E_{\text{lit}, i}$. Channels are pre-populated from the most recent fitted peaks (falling back to <code>Spacebar</code> markers, then <code>G</code> markers, when fewer than two peaks have been fitted); rows beyond the available points are left blank for manual entry. Each row is tagged <code>fit</code>, <code>marker</code>, <code>G mark</code>, or <code>manual</code>, rows are listed in ascending channel order, channels can be edited, and <strong><code>✕</code></strong> removes a point. As in <strong><code>Cal2P</code></strong>, typed energies stay attached to their point when rows re-sort, and remembered energies are pre-filled only for points at (nearly) the same channel.</li>
 <li>Select the <strong>Polynomial Order</strong>: <strong>Linear (1st)</strong> ($N \ge 2$), <strong>Quadratic (2nd)</strong> ($N \ge 3$), or <strong>Cubic (3rd)</strong> ($N \ge 4$).</li>
 <li>
 <p>Click <strong><code>Calculate Polynomial Fit</code></strong> to solve the least-squares polynomial regression (using centered/scaled coordinates for numerical stability):</p>
@@ -1789,13 +1792,13 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <p>Press <strong><code>AK</code></strong> to open the <strong>Automatic Energy Calibration (<code>AK</code>)</strong> dialog:</p>
 <ol>
 <li>Choose your reference energies from:<ul>
-<li><strong>Standard Source Catalog</strong>: Built-in multi-line reference tables for <strong>$^{60}\text{Co}$</strong> (<code>1173.228, 1332.492 keV</code>), <strong>$^{152}\text{Eu}$</strong> (<code>121.8–1408.0 keV</code>), <strong>$^{133}\text{Ba}$</strong> (<code>53.2–383.9 keV</code>), <strong>$^{88}\text{Y}$</strong>, <strong>$^{22}\text{Na}$</strong>, <strong>$^{56}\text{Co}$</strong> (<code>846.8–3547.9 keV</code>), <strong>$^{57}\text{Co}$</strong>, <strong>$^{134}\text{Cs}$</strong>, <strong>$^{226}\text{Ra}$</strong>, and <strong>$^{241}\text{Am}$</strong>.</li>
+<li><strong>Standard Source Catalog</strong>: Built-in multi-line reference tables for <strong>$^{60}\text{Co}$</strong> (<code>1173.228, 1332.492 keV</code>), <strong>$^{152}\text{Eu}$</strong> (<code>121.8–1408.0 keV</code>), <strong>$^{133}\text{Ba}$</strong> (<code>53.2–383.9 keV</code>; the weak 79.6 keV line is omitted because it is unresolved from 81.0 keV), <strong>$^{88}\text{Y}$</strong>, <strong>$^{22}\text{Na}$</strong>, <strong>$^{56}\text{Co}$</strong> (<code>846.8–3548.1 keV</code>), <strong>$^{57}\text{Co}$</strong>, <strong>$^{134}\text{Cs}$</strong>, <strong>$^{226}\text{Ra}$</strong>, and <strong>$^{241}\text{Am}$</strong>.</li>
 <li><strong>Manual Energies</strong>: Enter any comma- or space-separated list of $\ge 2$ literature energies in keV.</li>
-<li><strong>From File</strong>: Load a plain-text energy list (<code>.txt</code>, <code>.dat</code>, <code>.ener</code>; one energy per line, <code>#</code> comments ignored).</li>
+<li><strong>From File</strong>: Load a plain-text energy list (<code>.txt</code>, <code>.dat</code>, <code>.ener</code>; one energy per line—only the first number on each line is read, so extra columns such as uncertainties or intensities are ignored; lines starting with <code>#</code> or <code>!</code> are comments).</li>
 </ul>
 </li>
-<li>Configure the <strong>Calibration Gain Window &amp; Search Limits</strong>: <strong><code>Min/Max Slope (keV/ch)</code></strong>, <strong><code>Max |Offset| (keV)</code></strong>, <strong><code>Peak Sigma (ch)</code></strong>, and <strong><code>Peak Threshold (%)</code></strong> (default <code>5.0%</code>).</li>
-<li>Click <strong><code>Search &amp; Match Peaks</code></strong>: NuTrackN runs <code>TSpectrum</code> peak detection over the full spectrum, performs 1-to-1 combinatorial pattern matching (breaking ties by peak intensity and RMS channel residual), fits the linear calibration over all matched lines, and previews every matched peak and energy residual in the table.</li>
+<li>Configure the <strong>Calibration Gain Window &amp; Search Limits</strong>: <strong><code>Min/Max Slope (keV/ch)</code></strong>, <strong><code>Max |Offset| (keV)</code></strong>, <strong><code>Peak Sigma (ch)</code></strong> (minimum <code>1.0</code>), and <strong><code>Peak Threshold (%)</code></strong> (default <code>5.0%</code>).</li>
+<li>Click <strong><code>Search &amp; Match Peaks</code></strong>: NuTrackN runs <code>TSpectrum</code> peak detection over the full spectrum, performs 1-to-1 combinatorial pattern matching (each trial calibration assigns reference lines to peaks closest-pair-first within $\max(3, 2\sigma)$ channels; the trial matching the most lines wins, with ties broken by RMS channel residual or, for two-line matches, by peak intensity), fits the linear calibration over all matched lines, and previews every matched peak and energy residual in the table.</li>
 <li>Click <strong><code>Apply Calibration</code></strong> to bind the calibration to the active spectrum and log the result.</li>
 </ol>
 <h3 id="76-detector-full-energy-peak-efficiency-calibration-de">7.6 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</h3>

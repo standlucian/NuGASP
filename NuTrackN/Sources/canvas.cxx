@@ -2169,16 +2169,21 @@ void QMainCanvas::openAllDialogsForInspection() {
 // Delegates two-point energy calibration dialog to calib module.
 //==============================================================================
 void QMainCanvas::Cal2pMain() {
-    // If puncte_calib2p has fewer than 2 markers, fall back to spacebar_markers if available
-    if (puncte_calib2p.size() < 2 && spacebar_markers.size() >= 2) {
-        puncte_calib2p.clear();
+    // Candidates in chronological order (oldest first). Fitted centroids are used on their own
+    // when there are at least two; otherwise Spacebar markers are offered as older candidates
+    // so that the fitted peaks (if any) remain the most recent ones.
+    std::vector<CalPointCandidate> candidates;
+    if (puncte_calib2p.size() < 2) {
         for (Double_t sm : spacebar_markers) {
-            puncte_calib2p.push_back(static_cast<Float_t>(sm));
+            candidates.push_back({static_cast<double>(sm), true});
         }
+    }
+    for (Float_t fc : puncte_calib2p) {
+        candidates.push_back({static_cast<double>(fc), false});
     }
 
     runTwoPointCalibrationDialog(
-        this, puncte_calib2p,
+        this, candidates,
         dynamic_cast<TracknHistogram*>(HijF[SelectedElement_i][SelectedElement_j]));
 
     // Refresh peak labels, CP search labels, axis status bar, and canvas after calibration

@@ -2695,6 +2695,7 @@ std::vector<DetectedPeak> findPeaksWithTSpectrum(
 
     // Clamp parameters to reasonable physics defaults
     if (sigma <= 0.0) sigma = 2.5;
+    if (sigma < 1.0) sigma = 1.0;   // TSpectrum::Search returns no peaks for sigma < 1
     if (threshold <= 0.0) threshold = 0.05;
     if (threshold >= 1.0) threshold = 0.99;
 
@@ -2813,14 +2814,14 @@ void showPeakSearchParamsDialog(
         lblSigma->setStyleSheet("font-weight: bold;");
 
         mainCanvas->spinPeakSigma = new QDoubleSpinBox(grpParams);
-        mainCanvas->spinPeakSigma->setRange(0.25, 50.0);
+        mainCanvas->spinPeakSigma->setRange(1.0, 50.0); // ROOT TSpectrum::Search rejects sigma < 1
         mainCanvas->spinPeakSigma->setSingleStep(0.25); // 10% of default 2.50
         mainCanvas->spinPeakSigma->setDecimals(2);
         mainCanvas->spinPeakSigma->setValue(sigma);
         mainCanvas->spinPeakSigma->setFixedHeight(28);
         mainCanvas->spinPeakSigma->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
         mainCanvas->spinPeakSigma->setFocusPolicy(Qt::NoFocus);
-        mainCanvas->spinPeakSigma->setToolTip("Expected peak standard deviation in channels (10% step = 0.25 ch)");
+        mainCanvas->spinPeakSigma->setToolTip("Expected peak standard deviation in channels (minimum 1.0 ch; 10% step = 0.25 ch)");
 
         QLabel *lblThresh = new QLabel("Threshold (%):", grpParams);
         lblThresh->setStyleSheet("font-weight: bold;");
