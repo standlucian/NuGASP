@@ -9,22 +9,28 @@ set -e
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUNDLE_DIR="$(cd "${BIN_DIR}/.." && pwd)"
 
-# Configure embedded ROOT and Qt runtime environments
-export ROOTSYS="${BUNDLE_DIR}/Resources/root"
-export DYLD_LIBRARY_PATH="${BUNDLE_DIR}/Frameworks:${BUNDLE_DIR}/Resources/root/lib:${DYLD_LIBRARY_PATH}"
-export ROOT_LIBRARY_PATH="${BUNDLE_DIR}/Frameworks:${BUNDLE_DIR}/Resources/root/lib"
-export ROOT_INCLUDE_PATH="${BUNDLE_DIR}/Resources/root/include"
+# Configure embedded ROOT and Qt runtime environments.
+# The bundle mirrors ROOT's install layout under Resources/root (Homebrew: lib/root, include/root,
+# etc/root, share/root/fonts); ROOT itself locates these relative to libCore.
+ROOT_HOME="${BUNDLE_DIR}/Resources/root"
+pick_dir() { for d in "$@"; do if [ -d "${ROOT_HOME}/${d}" ]; then echo "${ROOT_HOME}/${d}"; return; fi; done; echo "${ROOT_HOME}/$1"; }
+ROOT_LIB_DIR="$(pick_dir lib/root lib)"
+ROOT_INC_DIR="$(pick_dir include/root include)"
+ROOT_ETC_DIR="$(pick_dir etc/root etc)"
+ROOT_FONT_DIR="$(pick_dir share/root/fonts fonts)"
+
+export ROOTSYS="${ROOT_HOME}"
+export DYLD_LIBRARY_PATH="${BUNDLE_DIR}/Frameworks:${ROOT_LIB_DIR}${DYLD_LIBRARY_PATH:+:${DYLD_LIBRARY_PATH}}"
+export ROOT_LIBRARY_PATH="${ROOT_LIB_DIR}"
+export ROOT_INCLUDE_PATH="${ROOT_INC_DIR}"
 export CLING_STANDARD_PCH=none
 
-if [ -f "${BUNDLE_DIR}/Resources/root/etc/system.rootrc" ]; then
-    export ROOT_CONFIG_SEARCH_PATH="${BUNDLE_DIR}/Resources/root/etc"
-    export ROOTRC="${BUNDLE_DIR}/Resources/root/etc/system.rootrc"
-elif [ -f "${BUNDLE_DIR}/Resources/root/etc/root/system.rootrc" ]; then
-    export ROOT_CONFIG_SEARCH_PATH="${BUNDLE_DIR}/Resources/root/etc/root"
-    export ROOTRC="${BUNDLE_DIR}/Resources/root/etc/root/system.rootrc"
+if [ -f "${ROOT_ETC_DIR}/system.rootrc" ]; then
+    export ROOT_CONFIG_SEARCH_PATH="${ROOT_ETC_DIR}"
+    export ROOTRC="${ROOT_ETC_DIR}/system.rootrc"
 fi
-if [ -d "${BUNDLE_DIR}/Resources/root/fonts" ]; then
-    export ROOT_TTFONTS="${BUNDLE_DIR}/Resources/root/fonts"
+if [ -d "${ROOT_FONT_DIR}" ]; then
+    export ROOT_TTFONTS="${ROOT_FONT_DIR}"
 fi
 if [ -d "${BUNDLE_DIR}/PlugIns" ]; then
     export QT_PLUGIN_PATH="${BUNDLE_DIR}/PlugIns"

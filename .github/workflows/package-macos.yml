@@ -66,11 +66,12 @@ jobs:
           kill "${PID}" 2>/dev/null || true
           wait "${PID}" 2>/dev/null || true
           cat "${LOG}"
-          if grep -E "TCling::LoadPCM|Library not loaded|Code Signature Invalid|Error in <TCling" "${LOG}"; then
-            echo "::error::NuTrackN started but logged library or ROOT dictionary errors (see above)"
+          # ROOT's crash handler can keep a crashed process alive, so "still running" alone proves nothing.
+          if grep -E "TCling::LoadPCM|Library not loaded|Code Signature Invalid|Error in <TCling|Error in <TUnixSystem|fatal error|\*\*\* Break \*\*\*|segmentation violation" "${LOG}"; then
+            echo "::error::NuTrackN started but logged a crash, library or ROOT/Cling error (see above)"
             exit 1
           fi
-          echo "NuTrackN stayed up for 10 s with no library or PCM errors."
+          echo "NuTrackN stayed up for 10 s with no crash, library or ROOT/Cling errors."
 
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4

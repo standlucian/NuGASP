@@ -138,7 +138,13 @@ if [ -f "${SCRIPT_DIR}/NuTrackN.icns" ]; then
     cp -a "${SCRIPT_DIR}/NuTrackN.icns" "${APP_BUNDLE}/Contents/Resources/NuTrackN.icns"
 fi
 
-# Resolve CERN ROOT subdirectories (supports both Homebrew lib/root layout and standard binary tarballs)
+# ROOT is relocatable: it locates its headers, etc/ and .pcm modules RELATIVE to libCore's directory,
+# using the same layout it was installed with (Homebrew: lib/root, include/root, etc/root, share/root/fonts).
+# ROOTSYS / ROOT_INCLUDE_PATH do not override this, so the bundle must reproduce that layout exactly.
+# Everything ROOT-related therefore lives under Contents/Resources/root/<same relative paths as the install>.
+realdir() { (cd "$1" 2>/dev/null && pwd -P) || true; }
+relpath() { python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$1" "$2"; }
+ROOT_PREFIX_REAL="$(realdir "$(root-config --prefix 2>/dev/null || echo "${ROOTSYS}")")"
 ROOT_LIBDIR="$(root-config --libdir 2>/dev/null || echo "${ROOTSYS}/lib")"
 [ ! -d "${ROOT_LIBDIR}" ] && [ -d "${ROOTSYS}/lib/root" ] && ROOT_LIBDIR="${ROOTSYS}/lib/root"
 ROOT_ETCDIR="$(root-config --etcdir 2>/dev/null || echo "${ROOTSYS}/etc")"
@@ -147,44 +153,53 @@ ROOT_INCDIR="$(root-config --incdir 2>/dev/null || echo "${ROOTSYS}/include")"
 [ ! -d "${ROOT_INCDIR}" ] && [ -d "${ROOTSYS}/include/root" ] && ROOT_INCDIR="${ROOTSYS}/include/root"
 ROOT_FONTSDIR="${ROOTSYS}/fonts"
 [ ! -d "${ROOT_FONTSDIR}" ] && [ -d "${ROOTSYS}/share/root/fonts" ] && ROOT_FONTSDIR="${ROOTSYS}/share/root/fonts"
+ROOT_ICONSDIR="${ROOTSYS}/icons"
+[ ! -d "${ROOT_ICONSDIR}" ] && [ -d "${ROOTSYS}/share/root/icons" ] && ROOT_ICONSDIR="${ROOTSYS}/share/root/icons"
 
-# Copy ROOT runtime data (etc/, fonts/, include/) and prune unused subsystems
+BUNDLE_ROOT="${APP_BUNDLE}/Contents/Resources/root"
+# Map an installed ROOT directory to its place in the bundle (fallback: <default> when outside the prefix)
+bundle_root_dir() {
+    local real rel
+    real="$(realdir "$1")"
+    if [ -n "${real}" ] && [ -n "${ROOT_PREFIX_REAL}" ]; then
+        rel="$(relpath "${real}" "${ROOT_PREFIX_REAL}")"
+        case "${rel}" in ..*|/*) rel="$2" ;; esac
+    else
+        rel="$2"
+    fi
+    echo "${BUNDLE_ROOT}/${rel}"
+}
+B_LIB="$(bundle_root_dir "${ROOT_LIBDIR}" lib)"
+B_ETC="$(bundle_root_dir "${ROOT_ETCDIR}" etc)"
+B_INC="$(bundle_root_dir "${ROOT_INCDIR}" include)"
+B_FONTS="$(bundle_root_dir "${ROOT_FONTSDIR}" fonts)"
+B_ICONS="$(bundle_root_dir "${ROOT_ICONSDIR}" icons)"
+echo "    ROOT layout in bundle: lib=${B_LIB#${APP_BUNDLE}/} include=${B_INC#${APP_BUNDLE}/} etc=${B_ETC#${APP_BUNDLE}/}"
+mkdir -p "${B_LIB}"
+
+# Copy ROOT runtime data (etc/, fonts/, icons/, include/) and prune unused subsystems
 if [ -d "${ROOT_ETCDIR}" ]; then
-    mkdir -p "${APP_BUNDLE}/Contents/Resources/root/etc"
-    cp -a "${ROOT_ETCDIR}/"* "${APP_BUNDLE}/Contents/Resources/root/etc/" 2>/dev/null || true
-    rm -rf "${APP_BUNDLE}/Contents/Resources/root/etc/notebook" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/proof" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/html" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/http" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/daemons" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/vmc" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/pdg_table.txt" \
-           "${APP_BUNDLE}/Contents/Resources/root/etc/RadioNuclides.txt" 2>/dev/null || true
+    mkdir -p "${B_ETC}"
+    cp -a "${ROOT_ETCDIR}/"* "${B_ETC}/" 2>/dev/null || true
+    rm -rf "${B_ETC}/notebook" "${B_ETC}/proof" "${B_ETC}/html" "${B_ETC}/http" \
+           "${B_ETC}/daemons" "${B_ETC}/vmc" "${B_ETC}/pdg_table.txt" "${B_ETC}/RadioNuclides.txt" 2>/dev/null || true
 fi
 if [ -d "${ROOT_FONTSDIR}" ]; then
-    mkdir -p "${APP_BUNDLE}/Contents/Resources/root/fonts"
-    cp -a "${ROOT_FONTSDIR}/"* "${APP_BUNDLE}/Contents/Resources/root/fonts/" 2>/dev/null || true
-    rm -f "${APP_BUNDLE}/Contents/Resources/root/fonts/DroidSansFallback.ttf" \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/FreeSerif"*.otf \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/FreeMono"*.otf \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/BlackChancery.ttf" \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/comic"*.ttf \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/impact.ttf" \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/webdings.ttf" \
-          "${APP_BUNDLE}/Contents/Resources/root/fonts/wingding.ttf" 2>/dev/null || true
+    mkdir -p "${B_FONTS}"
+    cp -a "${ROOT_FONTSDIR}/"* "${B_FONTS}/" 2>/dev/null || true
+    rm -f "${B_FONTS}/DroidSansFallback.ttf" "${B_FONTS}/FreeSerif"*.otf "${B_FONTS}/FreeMono"*.otf \
+          "${B_FONTS}/BlackChancery.ttf" "${B_FONTS}/comic"*.ttf "${B_FONTS}/impact.ttf" \
+          "${B_FONTS}/webdings.ttf" "${B_FONTS}/wingding.ttf" 2>/dev/null || true
 fi
+if [ -d "${ROOT_ICONSDIR}" ]; then
+    mkdir -p "${B_ICONS}"
+    cp -a "${ROOT_ICONSDIR}/"* "${B_ICONS}/" 2>/dev/null || true
+fi
+# Headers are copied in full (as in the Linux AppImage): ROOT.modulemap and the headers behind every
+# module that Cling may import must be present, or Cling aborts with "module map file ... not found".
 if [ -d "${ROOT_INCDIR}" ]; then
-    mkdir -p "${APP_BUNDLE}/Contents/Resources/root/include"
-    cp -a "${ROOT_INCDIR}/"* "${APP_BUNDLE}/Contents/Resources/root/include/" 2>/dev/null || true
-    rm -rf "${APP_BUNDLE}/Contents/Resources/root/include/TMVA" \
-           "${APP_BUNDLE}/Contents/Resources/root/include/RooFit"* \
-           "${APP_BUNDLE}/Contents/Resources/root/include/RooStats" \
-           "${APP_BUNDLE}/Contents/Resources/root/include/Minuit2" \
-           "${APP_BUNDLE}/Contents/Resources/root/include/bvh" \
-           "${APP_BUNDLE}/Contents/Resources/root/include/ROOT/RDataFrame"* \
-           "${APP_BUNDLE}/Contents/Resources/root/include/ROOT/RNTuple"* \
-           "${APP_BUNDLE}/Contents/Resources/root/include/ROOT/REve"* \
-           "${APP_BUNDLE}/Contents/Resources/root/include/ROOT.modulemap" 2>/dev/null || true
+    mkdir -p "${B_INC}"
+    cp -a "${ROOT_INCDIR}/"* "${B_INC}/" 2>/dev/null || true
 fi
 
 # ------------------------------------------------------------------------------
@@ -203,12 +218,11 @@ mv -f "${APP_BUNDLE}/Contents/MacOS/nutrackn" "${APP_BUNDLE}/Contents/MacOS/nutr
 cp -a "${SCRIPT_DIR}/nutrackn_launcher" "${APP_BUNDLE}/Contents/MacOS/nutrackn"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/nutrackn" "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
 
-# Copy essential CERN ROOT dynamic libraries & PCMs
-# Note: keep .pcm data files under Resources/root/lib (not Contents/Frameworks)
-# so Apple codesign --strict sees only valid frameworks and Mach-O libraries in Frameworks/.
+# Copy essential CERN ROOT libraries next to ALL of ROOT's Cling modules (.pcm, modules.idx), exactly
+# as in the ROOT install (and the Linux AppImage): modules import each other, and _rdict.pcm files are
+# looked up next to their library. Non-ROOT dependencies (Homebrew dylibs) go to Contents/Frameworks.
 if [ -d "${ROOT_LIBDIR}" ]; then
-    echo "    Bundling essential ROOT dylibs and Cling dictionaries from ${ROOT_LIBDIR}..."
-    mkdir -p "${APP_BUNDLE}/Contents/Resources/root/lib"
+    echo "    Bundling essential ROOT libraries and all Cling modules from ${ROOT_LIBDIR}..."
     ROOT_ESSENTIAL_MODULES=(
         Core Cling RIO Thread Imt Rint
         MathCore Matrix Minuit Fumili Physics
@@ -217,21 +231,23 @@ if [ -d "${ROOT_LIBDIR}" ]; then
         GQuartz GCocoa GX11 GX11TTF Gui Ged FitPanel Tree Net
     )
     for mod in "${ROOT_ESSENTIAL_MODULES[@]}"; do
-        cp -a "${ROOT_LIBDIR}/lib${mod}.dylib"* "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
-        cp -a "${ROOT_LIBDIR}/lib${mod}.so"* "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
-        cp -a "${ROOT_LIBDIR}/lib${mod}_rdict.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
-        cp -a "${ROOT_LIBDIR}/${mod}.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
+        cp -a "${ROOT_LIBDIR}/lib${mod}.dylib"* "${B_LIB}/" 2>/dev/null || true
+        cp -a "${ROOT_LIBDIR}/lib${mod}.so"* "${B_LIB}/" 2>/dev/null || true
     done
+    find "${ROOT_LIBDIR}" -maxdepth 1 \( -name "*.pcm" -o -name "*.idx" -o -name "*.modulemap" \) \
+        -exec cp -a {} "${B_LIB}/" \;
+    echo "    ✓ $(find "${B_LIB}" -maxdepth 1 -name '*.pcm' | wc -l | tr -d ' ') Cling module files bundled"
 
-    ROOT_CORE_PCMS=(
-        _Builtin_intrinsics _Builtin_stddef
-        Cling_Runtime Cling_Runtime_Extra
-        ROOT_Config ROOT_Foundation_C ROOT_Foundation_Stage1_NoRTTI ROOT_Rtypes
-        std libc
-    )
-    for pcm in "${ROOT_CORE_PCMS[@]}"; do
-        cp -a "${ROOT_LIBDIR}/${pcm}.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
-    done
+    # macdeployqt may have copied ROOT libraries into Contents/Frameworks. A ROOT library loaded from
+    # there would make ROOT look for its headers/modules relative to Frameworks, so keep only one copy,
+    # in the ROOT lib dir.
+    while IFS= read -r -d '' f; do
+        name="$(basename "${f}")"
+        if [ -e "${ROOT_LIBDIR}/${name}" ]; then
+            if [ -e "${B_LIB}/${name}" ]; then rm -f "${f}"; else mv -f "${f}" "${B_LIB}/${name}"; fi
+            echo "      moved ROOT library ${name} out of Frameworks"
+        fi
+    done < <(find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 \( -name "*.so" -o -name "*.dylib" \) -print0)
 fi
 
 # Ensure libssh2 is bundled in Frameworks if not already copied by macdeployqt
@@ -241,16 +257,16 @@ if [ -d "${LIBSSH2_PREFIX}/lib" ]; then
 fi
 
 # Pull in every library the bundled binaries still need (dependency closure via otool -L):
-# ROOT libraries referenced as @rpath/... that the module list above missed (e.g. libImt -> libMultiProc),
-# and Homebrew libraries referenced by absolute path (e.g. tbb, zstd), which end users do not have.
+# ROOT libraries the module list above missed (e.g. libImt -> libMultiProc) go next to the other ROOT
+# libraries; Homebrew libraries (tbb, lz4, brotli, ...), which end users do not have, go to Frameworks.
 # Qt frameworks are left to macdeployqt.
 FW_DIR="${APP_BUNDLE}/Contents/Frameworks"
-ROOT_PCM_DIR="${APP_BUNDLE}/Contents/Resources/root/lib"
 BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
 list_bundle_binaries() {
-    find "${FW_DIR}" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0
+    find "${FW_DIR}" "${B_LIB}" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0
     printf '%s\0' "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
 }
+is_bundled() { [ -e "${FW_DIR}/$1" ] || [ -e "${B_LIB}/$1" ]; }
 echo "    Resolving remaining library dependencies..."
 added=1
 while [ "${added}" -eq 1 ]; do
@@ -259,69 +275,82 @@ while [ "${added}" -eq 1 ]; do
         while IFS= read -r dep; do
             case "${dep}" in *.framework/*) continue ;; esac
             name="$(basename "${dep}")"
-            if [ -e "${FW_DIR}/${name}" ]; then continue; fi
-            src=""
-            case "${dep}" in
-                @rpath/*|@loader_path/*|@executable_path/*)
-                    # ROOT libraries first, then Homebrew's shared lib dir (e.g. brotli refers to its siblings via @rpath)
-                    if [ -n "${ROOT_LIBDIR}" ] && [ -e "${ROOT_LIBDIR}/${name}" ]; then src="${ROOT_LIBDIR}/${name}"
-                    elif [ -e "${BREW_PREFIX}/lib/${name}" ]; then src="${BREW_PREFIX}/lib/${name}"; fi ;;
-                /opt/homebrew/*|/usr/local/*)
-                    if [ -e "${dep}" ]; then src="${dep}"; fi ;;
-            esac
+            if is_bundled "${name}"; then continue; fi
+            src=""; dest=""
+            if [ -e "${ROOT_LIBDIR}/${name}" ]; then
+                case "${dep}" in @rpath/*|@loader_path/*|@executable_path/*|/opt/homebrew/*|/usr/local/*)
+                    src="${ROOT_LIBDIR}/${name}"; dest="${B_LIB}" ;; esac
+            else
+                case "${dep}" in
+                    @rpath/*|@loader_path/*|@executable_path/*)
+                        if [ -e "${BREW_PREFIX}/lib/${name}" ]; then src="${BREW_PREFIX}/lib/${name}"; dest="${FW_DIR}"; fi ;;
+                    /opt/homebrew/*|/usr/local/*)
+                        if [ -e "${dep}" ]; then src="${dep}"; dest="${FW_DIR}"; fi ;;
+                esac
+            fi
             if [ -z "${src}" ]; then continue; fi
             echo "      + ${name} (needed by $(basename "${bin}"))"
-            cp -L "${src}" "${FW_DIR}/${name}"
-            chmod u+w "${FW_DIR}/${name}"
-            base="${name%.so}"; base="${base%.dylib}"
-            if [ -e "${ROOT_LIBDIR}/${base}_rdict.pcm" ]; then cp -a "${ROOT_LIBDIR}/${base}_rdict.pcm" "${ROOT_PCM_DIR}/"; fi
-            if [ -e "${ROOT_LIBDIR}/${base#lib}.pcm" ]; then cp -a "${ROOT_LIBDIR}/${base#lib}.pcm" "${ROOT_PCM_DIR}/"; fi
+            cp -L "${src}" "${dest}/${name}"
+            chmod u+w "${dest}/${name}"
             added=1
         done < <(otool -L "${bin}" | tail -n +2 | awk '{print $1}')
     done < <(list_bundle_binaries)
 done
 
-# Point absolute Homebrew references at the bundled copies
+# Ensure all copied binaries/frameworks are user-writable before install_name_tool / strip / codesign
+find "${APP_BUNDLE}/Contents/MacOS" "${FW_DIR}" "${APP_BUNDLE}/Contents/PlugIns" "${B_LIB}" -type f -exec chmod u+w {} + 2>/dev/null || true
+
+# Rewrite load paths so the bundle never reaches back into Homebrew or the build machine:
+#  - absolute Homebrew references -> @rpath/<name>
+#  - LC_RPATH entries pointing into Homebrew / the ROOT install are removed
+#  - every binary gets rpaths to Contents/Frameworks and to the bundled ROOT lib dir
+echo "    Configuring Mach-O @rpath library references..."
+REL_LIB_FROM_MACOS="$(relpath "${B_LIB}" "${APP_BUNDLE}/Contents/MacOS")"
+REL_FW_FROM_LIB="$(relpath "${FW_DIR}" "${B_LIB}")"
+REL_LIB_FROM_FW="$(relpath "${B_LIB}" "${FW_DIR}")"
+list_rpaths() { otool -l "$1" | awk '$1=="cmd" && $2=="LC_RPATH" {getline; getline; print $2}'; }
 while IFS= read -r -d '' bin; do
+    codesign --remove-signature "${bin}" 2>/dev/null || true
     while IFS= read -r dep; do
         case "${dep}" in *.framework/*) continue ;; /opt/homebrew/*|/usr/local/*) ;; *) continue ;; esac
         name="$(basename "${dep}")"
-        if [ -e "${FW_DIR}/${name}" ]; then
-            codesign --remove-signature "${bin}" 2>/dev/null || true
+        if is_bundled "${name}"; then
             install_name_tool -change "${dep}" "@rpath/${name}" "${bin}" 2>/dev/null || true
         fi
     done < <(otool -L "${bin}" | tail -n +2 | awk '{print $1}')
+    while IFS= read -r rp; do
+        case "${rp}" in /opt/homebrew/*|/usr/local/*|"${ROOTSYS}"*|"${ROOT_PREFIX_REAL}"*)
+            install_name_tool -delete_rpath "${rp}" "${bin}" 2>/dev/null || true ;; esac
+    done < <(list_rpaths "${bin}")
+    case "${bin}" in
+        */Contents/MacOS/*)
+            install_name_tool -add_rpath "@executable_path/../Frameworks" "${bin}" 2>/dev/null || true
+            install_name_tool -add_rpath "@executable_path/${REL_LIB_FROM_MACOS}" "${bin}" 2>/dev/null || true ;;
+        "${B_LIB}"/*)
+            install_name_tool -id "@rpath/$(basename "${bin}")" "${bin}" 2>/dev/null || true
+            install_name_tool -add_rpath "@loader_path" "${bin}" 2>/dev/null || true
+            install_name_tool -add_rpath "@loader_path/${REL_FW_FROM_LIB}" "${bin}" 2>/dev/null || true ;;
+        *)
+            install_name_tool -id "@rpath/$(basename "${bin}")" "${bin}" 2>/dev/null || true
+            install_name_tool -add_rpath "@loader_path" "${bin}" 2>/dev/null || true
+            install_name_tool -add_rpath "@loader_path/${REL_LIB_FROM_FW}" "${bin}" 2>/dev/null || true ;;
+    esac
 done < <(list_bundle_binaries)
-
-# Ensure all copied binaries/frameworks are user-writable before install_name_tool / strip / codesign
-find "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Frameworks" "${APP_BUNDLE}/Contents/PlugIns" -type f -exec chmod u+w {} + 2>/dev/null || true
-
-# Fix dynamic linker load paths (@rpath) on real Mach-O files (skip symlinks)
-echo "    Configuring Mach-O @rpath library references..."
-codesign --remove-signature "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
-install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
-
-# Point all bundled ROOT/libssh2 dylibs/so files (non-symlinks) to @rpath
-while IFS= read -r -d '' dylib; do
-    codesign --remove-signature "$dylib" 2>/dev/null || true
-    install_name_tool -id "@rpath/$(basename "$dylib")" "$dylib" 2>/dev/null || true
-    install_name_tool -add_rpath "@loader_path" "$dylib" 2>/dev/null || true
-done < <(find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
 
 # Strip local debug symbols to reduce bundle size
 if command -v strip >/dev/null 2>&1; then
     echo "    Stripping local debug symbols from Mach-O binaries..."
     strip -x "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
-    find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -exec strip -x {} + 2>/dev/null || true
+    find "${FW_DIR}" "${B_LIB}" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -exec strip -x {} + 2>/dev/null || true
 fi
 
 # Re-sign the application bundle inside-out (mandatory on Apple Silicon arm64 after install_name_tool / strip)
 if command -v codesign >/dev/null 2>&1; then
     echo "    Applying ad-hoc code signatures inside-out to NuTrackN.app..."
-    # 1. Loose dylibs/so in PlugIns and Frameworks (regular files only)
+    # 1. Loose dylibs/so in PlugIns, Frameworks and Resources/root (regular files only)
     while IFS= read -r -d '' bin; do
         codesign --force --sign - "$bin"
-    done < <(find "${APP_BUNDLE}/Contents/PlugIns" "${APP_BUNDLE}/Contents/Frameworks" -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
+    done < <(find "${APP_BUNDLE}/Contents/PlugIns" "${APP_BUNDLE}/Contents/Frameworks" "${BUNDLE_ROOT}" -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
 
     # 2. Qt frameworks
     while IFS= read -r -d '' fw; do
