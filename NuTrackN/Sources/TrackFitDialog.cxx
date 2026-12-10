@@ -469,31 +469,6 @@ void evaluateResiduals(std::vector<TrackFitPeakResult> &peaks,
     outRmsResidualKeV = (evaluatedCount > 0) ? std::sqrt(sumSqRes / evaluatedCount) : 0.0;
 }
 
-void fitFwhmRelation(const std::vector<TrackFitPeakResult> &peaks,
-                     double &outIntercept, double &outSlope)
-{
-    outIntercept = 0.0;
-    outSlope = 0.0;
-    double sumX = 0.0, sumY = 0.0, sumXX = 0.0, sumXY = 0.0;
-    int fwhmPts = 0;
-    for (const auto &res : peaks) {
-        if (res.isIncluded && res.fwhmEnergy > 0.1 && res.refEnergy > 0.0) {
-            sumX += res.refEnergy;
-            sumY += res.fwhmEnergy;
-            sumXX += res.refEnergy * res.refEnergy;
-            sumXY += res.refEnergy * res.fwhmEnergy;
-            fwhmPts++;
-        }
-    }
-    if (fwhmPts >= 2) {
-        double denom = fwhmPts * sumXX - sumX * sumX;
-        if (std::abs(denom) > 1e-9) {
-            outSlope = (fwhmPts * sumXY - sumX * sumY) / denom;
-            outIntercept = (sumY - outSlope * sumX) / fwhmPts;
-        }
-    }
-}
-
 QString formatEquation(const std::vector<double> &coeffs, int order, int pointCount)
 {
     const int nPar = static_cast<int>(coeffs.size());
@@ -543,8 +518,6 @@ TrackFitInspectionDialog::TrackFitInspectionDialog(const std::vector<TrackFitPea
       m_polyOrder(std::max(1, std::min(3, polyOrder))),
       m_allowExactFit(allowExactFit),
       m_rmsResidual(0.0),
-      m_fwhmIntercept(0.0),
-      m_fwhmSlope(0.0),
       m_accepted(false)
 {
     setWindowTitle("AutoTrace - Visual Fit Inspection (Xtrackn)");
@@ -630,11 +603,6 @@ TrackFitInspectionDialog::TrackFitInspectionDialog(const std::vector<TrackFitPea
     eqRow->addWidget(m_lblRms);
     footerLayout->addLayout(eqRow);
 
-    QHBoxLayout *fwhmRow = new QHBoxLayout();
-    m_lblFwhm = new QLabel(footerBox);
-    fwhmRow->addWidget(m_lblFwhm);
-    footerLayout->addLayout(fwhmRow);
-
     QHBoxLayout *btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
 
@@ -689,19 +657,15 @@ void TrackFitInspectionDialog::recalculateRegression()
 
     if (ok) {
         TrackFitMath::evaluateResiduals(m_peaks, m_calibCoeffs, m_rmsResidual);
-        TrackFitMath::fitFwhmRelation(m_peaks, m_fwhmIntercept, m_fwhmSlope);
 
         m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, effectiveOrder, N) +
                                TrackFitMath::orderNote(m_polyOrder, effectiveOrder, N, m_allowExactFit));
         m_lblRms->setText(QString("RMS Residual: ±%1 keV").arg(m_rmsResidual, 0, 'f', 4));
-        m_lblFwhm->setText(QString("<b>Resolution:</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
-                              .arg(m_fwhmIntercept, 0, 'f', 3).arg(m_fwhmSlope, 0, 'g', 4));
     } else {
         m_calibCoeffs.clear();
         m_rmsResidual = 0.0;
         m_lblEquation->setText("<b>Energy Calibration:</b> <span style='color:#f48771;'>Need at least 2 valid included peaks.</span>");
         m_lblRms->setText("RMS Residual: -");
-        m_lblFwhm->setText("<b>Resolution:</b> <i>FWHM(E) = -</i>");
     }
 
     m_lblSummary->setText(QString("<b>Fitted Peaks:</b> <span style='color:#4ec9b0;'>%1 / %2</span> matched &nbsp;|&nbsp; <b>Active in Fit:</b> <span style='color:#00ffff;'>%3</span>")
@@ -978,11 +942,6 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     m_lblEquation = new QLabel("<b>Energy Calibration:</b> <i>Run Auto-Trace to compute calibration.</i>", summaryBox);
     summaryLayout->addWidget(m_lblEquation);
 
-    m_lblFwhmEquation = new QLabel("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = -</i>", summaryBox);
-    m_lblFwhmEquation->setFont(dlgFont);
-    m_lblFwhmEquation->setStyleSheet(QString("color: %1; font-family: \"%2\"; font-size: %3pt;")
-        .arg(Design::getDialogTextColor().name(), dlgFont.family()).arg(pt));
-    summaryLayout->addWidget(m_lblFwhmEquation);
 
     mainLayout->addWidget(summaryBox);
 
@@ -2088,7 +2047,6 @@ void TrackFitDialog::performPolynomialFit()
         m_calibCoeffs.clear();
         m_lblEquation->setText("<b>Energy Calibration:</b> <i>Need at least 2 valid matched peaks.</i>");
         m_lblRmsResidual->setText("RMS Residual: -");
-        m_lblFwhmEquation->setText("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = -</i>");
         m_fitSuccess = false;
         return;
     }
@@ -2097,23 +2055,18 @@ void TrackFitDialog::performPolynomialFit()
         m_calibCoeffs.clear();
         m_lblEquation->setText("<span style='color:#f48771;'>Fit Error: Singular matrix.</span>");
         m_lblRmsResidual->setText("RMS Residual: -");
-        m_lblFwhmEquation->setText("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = -</i>");
         m_fitSuccess = false;
         return;
     }
 
     m_fitSuccess = true;
     TrackFitMath::evaluateResiduals(m_peakResults, m_calibCoeffs, m_rmsResidualKeV);
-    TrackFitMath::fitFwhmRelation(m_peakResults, m_fwhmIntercept, m_fwhmSlope);
 
     m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, order, N) +
                            TrackFitMath::orderNote(reqOrder, order, N, allowExact));
     QString rmsText = QString("RMS Residual: %1 keV").arg(m_rmsResidualKeV, 0, 'f', 4);
     if (!m_engineNote.isEmpty()) rmsText += QString("   (%1)").arg(m_engineNote);
     m_lblRmsResidual->setText(rmsText);
-    m_lblFwhmEquation->setText(
-        QString("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
-            .arg(m_fwhmIntercept, 0, 'f', 3).arg(m_fwhmSlope, 0, 'g', 4));
 }
 
 //==============================================================================
@@ -2244,6 +2197,7 @@ void TrackFitDialog::onSaveClicked()
     CalibDetector det;
     det.group = 1;
     det.detectorId = m_currentDetId;
+    if (m_activeHist) det.run = std::max(0, RunNumberFromSpectrumPath(m_activeHist->GetSourceFilePath()));   // G0.0123 -> 123
     CalibSegment seg;
     seg.maxChannel = 1e9;
     seg.coeffs = m_calibCoeffs;

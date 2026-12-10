@@ -125,6 +125,28 @@ static QString supersededNote(int dropped)
                        : QString();
 }
 
+// Run number of a GASP spectrum file: the all-digit extension (G0.0123 -> 123). -1 if none.
+int RunNumberFromSpectrumPath(const std::string &path)
+{
+    const QString suffix = QFileInfo(QString::fromStdString(path)).suffix();
+    if (suffix.isEmpty()) return -1;
+    for (QChar c : suffix) if (!c.isDigit()) return -1;
+    bool ok = false;
+    const int run = suffix.toInt(&ok);
+    return ok ? run : -1;
+}
+
+// Calibration entry for a spectrum identified by detector (spectrum index) and run:
+// the entry for that detector and run, else a run-independent entry (run 0) for that detector.
+static const CalibDetector *findCalibrationEntry(const std::vector<CalibDetector> &dets, int detector, int run)
+{
+    if (run >= 0) {
+        for (const auto &d : dets) if (d.detectorId == detector && d.run == run) return &d;
+    }
+    for (const auto &d : dets) if (d.detectorId == detector && d.run == 0) return &d;
+    return nullptr;
+}
+
 //==============================================================================
 // ParseCalibrationFile
 //==============================================================================
@@ -166,7 +188,7 @@ bool ParseCalibrationFile(const QString &filePath,
 
     // Format 0: legacy Xtrackn / gsort .cal records "run det ncoef a0 .. a(ncoef-1)"
     // (CT's CALnnn.DAT, gsort RECAL). Each line must hold exactly 3 + ncoef numbers,
-    // which no .mcal or older NuTrackN line does.
+    // which no .mcal line does.
     {
         std::vector<CalibDetector> recs;
         bool isXtrackn = true;
@@ -253,66 +275,7 @@ bool ParseCalibrationFile(const QString &filePath,
         return true;
     }
 
-    // Format 2: Simple multi-detector table: "detId a0 a1 [a2] [a3]..."
-    // Require >= 2 rows and non-negative integer detId in column 0 so single-detector
-    // 1-line polynomial files ("a0 a1 [a2] [a3]") fall through cleanly to Format 3.
-    bool isTable = (lines.size() >= 2);
-    std::vector<CalibDetector> tableDets;
-    if (isTable) {
-        for (const auto &ln : lines) {
-            std::istringstream iss(ln);
-            std::vector<double> tokens;
-            double val;
-            while (iss >> val) tokens.push_back(val);
-            const bool validDetId = (!tokens.empty() && tokens[0] >= 0.0 &&
-                                     std::abs(tokens[0] - std::round(tokens[0])) < 1e-6);
-            if (tokens.size() >= 3 && validDetId) {
-                CalibDetector det;
-                det.group = 1;
-                det.detectorId = static_cast<int>(std::round(tokens[0]));
-                det.numSegments = 1;
-                CalibSegment seg;
-                seg.maxChannel = 1e9;
-                for (size_t i = 1; i < tokens.size(); ++i) {
-                    seg.coeffs.push_back(tokens[i]);
-                }
-                det.segments.push_back(seg);
-                tableDets.push_back(det);
-            } else {
-                isTable = false;
-                break;
-            }
-        }
-    }
-
-    if (isTable && !tableDets.empty()) {
-        const int dropped = dropSupersededEntries(tableDets);
-        outDetectors = tableDets;
-        outFormatInfo = QString("Multi-detector table (%1 detectors%2)")
-                            .arg(tableDets.size()).arg(supersededNote(dropped));
-        return true;
-    }
-
-    // Format 3: Single detector polynomial: "a0 a1 [a2] [a3]..."
-    std::istringstream iss(lines[0]);
-    std::vector<double> tokens;
-    double val;
-    while (iss >> val) tokens.push_back(val);
-    if (tokens.size() >= 2) {
-        CalibDetector det;
-        det.group = 1;
-        det.detectorId = 0;
-        det.numSegments = 1;
-        CalibSegment seg;
-        seg.maxChannel = 1e9;
-        for (double c : tokens) seg.coeffs.push_back(c);
-        det.segments.push_back(seg);
-        outDetectors.push_back(det);
-        outFormatInfo = QString("Single detector polynomial (%1 coeffs)").arg(tokens.size());
-        return true;
-    }
-
-    outFormatInfo = "Unrecognized calibration file format.";
+    outFormatInfo = "Unrecognized calibration file format (expected Xtrackn .cal records or GASP .mcal).";
     return false;
 }
 
@@ -407,7 +370,9 @@ bool SaveCalibrationWithPrompt(QWidget *parent,
     if (detectors.empty()) return fail("No calibration to save.");
 
     QStringList ids;
-    for (const auto &d : detectors) ids << QString::number(d.detectorId);
+    for (const auto &d : detectors) {
+        ids << (d.run > 0 ? QString("%1 (run %2)").arg(d.detectorId).arg(d.run) : QString::number(d.detectorId));
+    }
     const QString idText = (detectors.size() == 1 ? "detector " : "detectors ") + ids.join(", ");
 
     // 1. Does the destination exist?
@@ -471,9 +436,8 @@ bool SaveCalibrationWithPrompt(QWidget *parent,
             return fail(QString("'%1' could not be read as a calibration file (%2).\n"
                                 "Choose Overwrite to replace it, or save to another file.").arg(fileName, info));
         }
-        // Keep a .mcal file as .mcal; anything else is (re)written as Xtrackn .cal records.
+        // Keep a .mcal file as .mcal; otherwise it holds Xtrackn .cal records.
         const bool existingIsMcal = readable && info.startsWith("GASP Multi");
-        const bool existingIsXtrackn = readable && info.startsWith("Xtrackn");
         if (readable) isMcal = existingIsMcal;
         if (!isMcal && hasPiecewise(detectors)) return fail(piecewiseMsg);
         if (!isMcal && hasPiecewise(existing)) {
@@ -499,11 +463,6 @@ bool SaveCalibrationWithPrompt(QWidget *parent,
                           .arg(idText).arg(replaced).arg(static_cast<int>(detectors.size()) - replaced)
                           .arg(merged.size()).arg(merged.size() == 1 ? "y" : "ies");
         } else {
-            if (!existingIsMcal && !existingIsXtrackn) {
-                return fail(QString("'%1' is in an older NuTrackN format (%2), so appended Xtrackn records "
-                                    "would not be read with it.\nChoose Merge, which rewrites the file as "
-                                    "Xtrackn records, or Overwrite.").arg(fileName, info));
-            }
             std::ofstream out(localPath.toStdString(), std::ios::app);
             if (!out.is_open()) return fail(QString("Failed to open '%1' for appending.").arg(localPath));
             writeCalibrationLines(out, detectors, isMcal, false);
@@ -1226,14 +1185,22 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             lblFormatInfo->setText("✓ " + info);
 
             comboDetectors->clear();
-            int selectIdx = 0;
             for (int i = 0; i < static_cast<int>(dets.size()); ++i) {
                 comboDetectors->addItem(
                     (dets[i].run > 0 ? QString("Run %1, ").arg(dets[i].run) : QString()) +
                     QString("Detector %1 (Group %2, %3 segs)").arg(dets[i].detectorId).arg(dets[i].group).arg(dets[i].segments.size()),
                     dets[i].detectorId);
-                if (dets[i].detectorId == currentDetId) {
-                    selectIdx = i;
+            }
+            // Pre-select the entry for the active spectrum: its detector and the run in its file name
+            // (G0.0123 -> run 123), else that detector's run-independent entry, else its first entry.
+            int selectIdx = 0;
+            const int activeRun = RunNumberFromSpectrumPath(activeHist->GetSourceFilePath());
+            const CalibDetector *pre = findCalibrationEntry(dets, currentDetId, activeRun);
+            if (pre) {
+                selectIdx = static_cast<int>(pre - dets.data());
+            } else {
+                for (int i = 0; i < static_cast<int>(dets.size()); ++i) {
+                    if (dets[i].detectorId == currentDetId) { selectIdx = i; break; }
                 }
             }
             if (comboDetectors->count() > 0) {
@@ -1870,31 +1837,50 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
     // Connect Apply to All Open Spectra
     QObject::connect(btnApplyAll, &QPushButton::clicked, [&]() {
         const int tabIdx = tabWidget->currentIndex();
-        if (tabIdx == 0 && loadedDetectors.size() > 1) {
-            // Multi-detector file mode: match detector ID to spectrum index or sequential cell!
+        if (tabIdx == 0 && !loadedDetectors.empty()) {
+            // Calibration file: each pad gets the entry of ITS spectrum, identified by detector
+            // (spectrum number in a GASP multi-spectrum file, e.g. G0.0123#5) and run (the file
+            // name's extension, 123). Pads that cannot be identified or matched are left unchanged.
+            int applied = 0;
+            QStringList skipped;
             for (int z = 1; z <= mainCanvas->maxElement_i; ++z) {
                 for (int g = 1; g <= mainCanvas->maxElement_j; ++g) {
                     TracknHistogram *h = dynamic_cast<TracknHistogram*>(mainCanvas->HijF[z][g]);
                     if (!h) continue;
-                    // Try to match detector by pad order or index
-                    int targetDetId = (z - 1) * mainCanvas->maxElement_j + g - 1;
-                    const CalibDetector *matchDet = nullptr;
-                    for (const auto &d : loadedDetectors) {
-                        if (d.detectorId == targetDetId) {
-                            matchDet = &d;
-                            break;
-                        }
+                    if (h->GetSourceFilePath().empty() && h->GetEntries() == 0) continue;   // empty pad
+                    if (!h->IsFromMultiSpectrumFile()) {
+                        skipped << QString("pad (%1, %2): not a spectrum from a multi-spectrum file").arg(z).arg(g);
+                        continue;
                     }
-                    if (!matchDet && !loadedDetectors.empty()) {
-                        matchDet = &loadedDetectors[0];
+                    const int det = h->GetSpectrumIndex();
+                    const int run = RunNumberFromSpectrumPath(h->GetSourceFilePath());
+                    const CalibDetector *match = findCalibrationEntry(loadedDetectors, det, run);
+                    if (!match) {
+                        skipped << (run >= 0
+                            ? QString("pad (%1, %2): no entry for detector %3, run %4").arg(z).arg(g).arg(det).arg(run)
+                            : QString("pad (%1, %2): no entry for detector %3").arg(z).arg(g).arg(det));
+                        continue;
                     }
-                    if (matchDet) {
-                        applySegmentsToPad(z, g, matchDet->segments);
-                    }
+                    applySegmentsToPad(z, g, match->segments);
+                    ++applied;
                 }
             }
+            if (applied == 0) {
+                QMessageBox::warning(&dialog, "Apply to All Open Spectra",
+                    QString("No spectrum was calibrated.\n\n%1\n\n"
+                            "Each pad is matched by its detector (the spectrum number in a multi-spectrum file, "
+                            "e.g. G0.0123#5) and run (the file name's extension). 2D-matrix projections and "
+                            "single-spectrum files cannot be matched: use Apply to Active Spectrum.")
+                        .arg(skipped.isEmpty() ? QString("No spectra are open.") : skipped.join("\n")));
+                return;
+            }
             CommandPrompt::logInfo("Calibration",
-                QString("Applied multi-detector calibration to all pads from %1.").arg(editFilePath->text()));
+                QString("Applied calibrations from %1 to %2 pad%3, matched by detector and run.")
+                    .arg(editFilePath->text()).arg(applied).arg(applied == 1 ? "" : "s"));
+            if (!skipped.isEmpty()) {
+                CommandPrompt::logWarning("Calibration",
+                    QString("Left unchanged: %1.").arg(skipped.join("; ")));
+            }
         } else {
             // Single calibration applied to all pads
             std::vector<CalibSegment> segs = getCurrentTabSegments();
@@ -1936,6 +1922,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             CalibDetector det;
             det.group = 1;
             det.detectorId = currentDetId;
+            det.run = std::max(0, RunNumberFromSpectrumPath(activeHist->GetSourceFilePath()));   // G0.0123 -> 123
             det.segments = getCurrentTabSegments();
             if (det.segments.empty() && activeHist->IsCalibrated()) {
                 det.segments = activeHist->GetCalibrationSegments();

@@ -229,6 +229,8 @@ bool TracknHistogram::LoadFromData(const std::vector<double> &data, const std::s
 
   Reset();
   ClearCalibration();
+  fSpectrumIndex = -1;
+  fSpectrumCount = 0;
 
   // Resize histogram bins to match incoming spectrum length with GASP [0.0, N] convention (bin k centered at k + 0.5)
   SetBins(static_cast<Int_t>(data.size()), 0.0, static_cast<Double_t>(data.size()));

@@ -27,6 +27,11 @@ struct CalibDetector {
  * @param outFormatInfo Summary description of parsed file.
  * @return True if parsing succeeded and at least one detector/calibration was loaded.
  */
+/**
+ * @brief Run number of a GASP spectrum file: its all-digit extension (G0.0123 -> 123); -1 if none.
+ */
+int RunNumberFromSpectrumPath(const std::string &path);
+
 bool ParseCalibrationFile(const QString &filePath,
                           std::vector<CalibDetector> &outDetectors,
                           QString &outFormatInfo);

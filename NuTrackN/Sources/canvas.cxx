@@ -930,6 +930,7 @@ void QMainCanvas::clicked1()
     m_currentSpectrumFile = fileName;
     m_currentSpectrumIndex = importDlg.getSelectedSpectrumIndex();
     m_currentSpectrumCount = importDlg.getTotalSpectraCount();
+    trackHist->SetSpectrumSource(m_currentSpectrumIndex, m_currentSpectrumCount);
     const int selectedLen = importDlg.getSelectedLength();
     m_currentSpectrumLength = (selectedLen > 0) ? selectedLen : static_cast<int>(spectrumData.size());
     m_currentSpectrumFormat = importDlg.getSelectedFormat();
@@ -1764,6 +1765,7 @@ void QMainCanvas::stepSpectrumIndex(int delta, bool preserveScale)
     }
 
     m_currentSpectrumIndex = targetIndex;
+    trackHist->SetSpectrumSource(targetIndex, m_currentSpectrumCount);
 
     if (delta > 0) {
         // Xtrackn behavior: preserve previous spectra and overlay the new one with a different color
@@ -2248,6 +2250,7 @@ void QMainCanvas::stepRun(int delta)
     m_currentSpectrumFile = targetFilePath;
     m_currentSpectrumIndex = detIndexToLoad;
     m_currentSpectrumCount = totalCount;
+    trackHist->SetSpectrumSource(detIndexToLoad, totalCount);
     m_currentSpectrumLength = length;
     m_currentSpectrumFormat = fmt;
 

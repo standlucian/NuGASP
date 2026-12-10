@@ -1,6 +1,6 @@
 # NuTrackN (NuGASP) Official User Manual
 
-**Version 2.1.4** — *Nuclear Gamma-Ray & Particle Spectroscopy Analysis Environment*  
+**Version 2.1.5** — *Nuclear Gamma-Ray & Particle Spectroscopy Analysis Environment*  
 **Architecture**: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine  
 **Quick Help Shortcut**: Press **`H`** or **`?`** (or **`F1`**) on the spectrum canvas at any time.
 
@@ -19,7 +19,7 @@
 - [2. Installation, Deployment & Quick Start](#2-installation-deployment--quick-start)
     - [2.1 Obtaining Pre-Built Packages (GitHub Releases)](#21-obtaining-pre-built-packages-github-releases)
     - [2.2 Linux (1-Click AppImage)](#22-linux-1-click-appimage)
-    - [2.3 macOS (Drag-and-Drop DMG for Apple Silicon)](#23-macos-drag-and-drop-dmg-for-apple-silicon)
+    - [2.3 macOS (Not Currently Supported)](#23-macos-not-currently-supported)
     - [2.4 Building from Source](#24-building-from-source)
     - [2.5 First Spectrum Walkthrough in 60 Seconds](#25-first-spectrum-walkthrough-in-60-seconds)
 - [3. Data Input, Output (I/O) & File Management](#3-data-input-output-io--file-management)
@@ -52,7 +52,7 @@
     - [6.4 Step Backgrounds: ERFC Compton Plateau & Median Sidebands](#64-step-backgrounds-erfc-compton-plateau--median-sidebands)
     - [6.5 Poisson Maximum Likelihood Estimation vs. Least-Squares](#65-poisson-maximum-likelihood-estimation-vs-least-squares)
     - [6.6 Goodness of Fit & Residuals Inspection](#66-goodness-of-fit--residuals-inspection)
-- [7. Standard Energy & Efficiency Calibration](#7-standard-energy--efficiency-calibration)
+- [7. Energy Calibration & Efficiency Correction](#7-energy-calibration--efficiency-correction)
     - [7.1 Calibration Physics Formulation](#71-calibration-physics-formulation)
     - [7.2 Loading from File & Manual Coefficient Entry (`DK`)](#72-loading-from-file--manual-coefficient-entry-dk)
     - [7.3 Fast 2-Point & Linear Calibration Routines (`K` & `Cal2P`)](#73-fast-2-point--linear-calibration-routines-k--cal2p)
@@ -254,14 +254,14 @@ Under this "copyleft" license, you are free to inspect, run, modify, and redistr
 If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:
 
 > **Text Citation:**  
-> L. Stan, *NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment*, Version 2.1.4, Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).
+> L. Stan, *NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment*, Version 2.1.5, Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).
 
 ```bibtex
 @misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.4},
+  version      = {2.1.5},
   institution  = {Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -280,7 +280,7 @@ For scientific attribution of the foundational algorithms and original spectrome
 NuTrackN is distributed both as pre-compiled, self-contained standalone binary packages (with all Qt5 and CERN ROOT runtime libraries bundled inside) and as open-source code ready to compile from source.
 
 ### 2.1 Obtaining Pre-Built Packages (GitHub Releases)
-Official pre-compiled executables and disk images for Linux and macOS are hosted on the project's GitHub Releases page:
+Official pre-compiled packages for Linux are hosted on the project's GitHub Releases page (there is currently no macOS package; see [Section 2.3](#23-macos-not-currently-supported)):
 
 > 🌐 **Official Release Portal:**  
 > **[https://github.com/standlucian/NuGASP/releases](https://github.com/standlucian/NuGASP/releases)**
@@ -290,22 +290,22 @@ To download the latest image for your platform:
 2. Scroll down to the **Assets** accordion at the bottom of the release notes.
 3. Select the package corresponding to your operating system:
    - **Linux (`x86_64` / AMD64 PC Architecture, glibc 2.28+)**: Download **`NuTrackN-x86_64.AppImage`**.
-   - **macOS (Apple Silicon ARM64 — M1 / M2 / M3 / M4 / M5)**: Download **`NuTrackN-macOS-arm64.dmg`**.
 
 > [!NOTE]
-> **Understanding the Linux `x86_64` Asset vs. macOS Architecture Support:**  
-> - **What is `x86_64`?** The `NuTrackN-x86_64.AppImage` package is the pre-compiled binary for **Linux** running on standard 64-bit PC and workstation hardware (Intel Core, AMD Ryzen, Xeon, EPYC). It runs on Ubuntu, Debian, Fedora, Arch, CentOS, Rocky Linux, openSUSE, and any distribution providing glibc 2.28 or newer.
-> - **macOS is Exclusively Apple Silicon (`arm64`)**: The macOS release package is strictly `NuTrackN-macOS-arm64.dmg`. NuTrackN does not build or support legacy Intel-based Macs (x86_64), and there are no plans to add Intel Mac support in future releases.
+> **Understanding the `x86_64` Asset:**  
+> The `NuTrackN-x86_64.AppImage` package is the pre-compiled binary for **Linux** running on standard 64-bit PC and workstation hardware (Intel Core, AMD Ryzen, Xeon, EPYC). It runs on Ubuntu, Debian, Fedora, Arch, CentOS, Rocky Linux, openSUSE, and any distribution providing glibc 2.28 or newer.
+> 
+> Some older releases also list a `NuTrackN-macOS-arm64.dmg`. That package does not work: do not use it (see [Section 2.3](#23-macos-not-currently-supported)).
 
 > [!TIP]
 > **Zero External Dependencies Required!**  
-> Both the Linux AppImage and macOS DMG bundles embed all required CERN ROOT graphics engines, Qt runtime libraries, and mathematical solvers. You do not need to install ROOT, configure environment variables (`$ROOTSYS`), or set library paths on your machine to run the pre-built packages.
+> The Linux AppImage embeds all required CERN ROOT graphics engines, Qt runtime libraries, and mathematical solvers. You do not need to install ROOT, configure environment variables (`$ROOTSYS`), or set library paths on your machine to run the pre-built packages.
 
 #### Development Snapshots (GitHub Actions Artifacts)
 In addition to tagged releases, continuous integration snapshots compiled from the latest `main` branch commits can be downloaded directly from GitHub Actions:
 1. Visit **[GitHub Actions Workflows](https://github.com/standlucian/NuGASP/actions)**.
-2. Select the latest completed run of **Build & Package Linux** or **Build & Package macOS**.
-3. Scroll down to the **Artifacts** section at the bottom of the summary page to download the pre-built bundle (`NuTrackN-Linux-x86_64` or `NuTrackN-macOS-arm64`).
+2. Select the latest completed run of **Build & Package Linux**.
+3. Scroll down to the **Artifacts** section at the bottom of the summary page to download the pre-built bundle (`NuTrackN-Linux-x86_64`).
 
 ### 2.2 Linux (1-Click AppImage)
 NuTrackN is distributed as a completely self-contained, standalone Linux AppImage bundling all required Qt5 libraries, CERN ROOT engines, and numerical solvers. It requires zero root privileges and supports two flexible operational modes:
@@ -353,53 +353,18 @@ This removes the `nutrackn` binaries from `~/.local/bin`, deletes desktop shortc
 
 ---
 
-### 2.3 macOS (Drag-and-Drop DMG for Apple Silicon)
-NuTrackN is engineered natively for Apple Silicon ARM64 architecture (M1, M2, M3, M4, and M5 chips), providing blazing-fast execution, zero Rosetta 2 emulation overhead, and crisp High-DPI Retina antialiasing across all ROOT spectra and vector fonts.
+### 2.3 macOS (Not Currently Supported)
+NuTrackN does not currently run on macOS, and no macOS package is offered.
+
+NuTrackN draws spectra by handing its window to CERN ROOT's native graphics engine. On Linux this is the X11 engine; ROOT's macOS (Cocoa) engine cannot draw into a window owned by another toolkit, so the spectrum canvas fails and the program crashes at start-up. Making it work needs a different drawing path for macOS. That is planned but not scheduled.
 
 > [!WARNING]
-> **Community Hardware Testing Notice (Call for Testers):**  
-> While the macOS build and DMG packaging pipeline is fully automated and compiles cleanly on Apple Silicon ARM64, **no physical testing has yet been undertaken on bare-metal ARM macOS hardware** due to the lack of an Apple Silicon machine at the author's disposal.  
-> 
-> Any assistance, feedback, or verification reports from researchers with access to Apple Silicon Macs would be greatly appreciated! If you encounter visual glitches, window scaling issues, or runtime bugs, please open an issue on [GitHub](https://github.com/standlucian/NuGASP/issues) or reach out directly by email at `lucian.stan@nipne.ro`.
+> Some older releases list a **`NuTrackN-macOS-arm64.dmg`**. It does not work (it is killed by macOS at launch or crashes on start-up). Do not use it.
 
-#### 1. Standard Installation (Drag-and-Drop)
-1. Download **`NuTrackN-macOS-arm64.dmg`** from the [GitHub Releases page](https://github.com/standlucian/NuGASP/releases).
-2. Double-click the downloaded `.dmg` file to mount the disk image.
-3. Drag **`NuTrackN.app`** into your **`/Applications`** folder.
-4. Eject the disk image from Finder.
+**Using NuTrackN from a Mac in the meantime:**
 
-#### 2. First-Launch Gatekeeper Walkthrough
-Because NuTrackN is an academic research application distributed directly to the scientific community outside the commercial Apple App Store, macOS Gatekeeper may present an *"unverified developer"* warning upon first launch. Use any of the standard macOS verification procedures below:
-
-##### Method A: One-Time Finder Approval (Recommended — 2 Clicks)
-1. In Finder, navigate to your **`/Applications`** folder.
-2. **Right-click (or Control-click)** `NuTrackN.app` and select **Open**.
-3. In the security dialog that appears, click **Open**. (macOS permanently registers this approval; subsequent launches require only a standard double-click).
-
-##### Method B: macOS System Settings Approval
-1. If the application launch was blocked, open **System Settings** $\rightarrow$ **Privacy & Security**.
-2. Scroll down to the **Security** section where *"NuTrackN was blocked from use"* appears.
-3. Click **Open Anyway** and enter your administrator password.
-
-##### Method C: Terminal Quarantine Removal
-Alternatively, strip the macOS quarantine extended attribute directly via Terminal:
-```bash
-xattr -cr /Applications/NuTrackN.app
-```
-
-#### 3. Terminal Integration (`--install-cli`)
-To enable launching NuTrackN directly from macOS Terminal or iTerm2:
-```bash
-/Applications/NuTrackN.app/Contents/MacOS/nutrackn --install-cli
-```
-This creates a symlink at `/usr/local/bin/nutrackn` (or `~/.local/bin/nutrackn`) and exports it in your `~/.zshrc` and `~/.bash_profile`. Once installed, you can launch NuTrackN from any terminal directory:
-```bash
-nutrackn
-```
-*(To remove the terminal shortcut, run: `nutrackn --uninstall-cli`).*
-
-#### 4. Native Finder `.cmat` Matrix Association
-The macOS application bundle registers `NuTrackN.app` as the native viewer **exclusively for `.cmat` coincidence matrices** (`NuGASP Coincidence Matrix`). Double-clicking any `.cmat` file in macOS Finder automatically launches NuTrackN and presents the 2D projection and slicing interface. NuTrackN leaves all `.spe`, `.root`, and `.mcal` file associations untouched.
+- **Remote session (simplest)**: log in to a Linux machine that has NuTrackN, with X forwarding, and run it there. Install [XQuartz](https://www.xquartz.org) on the Mac first, then use `ssh -Y user@linux-host` and start `nutrackn`.
+- **Virtual machine**: run a Linux virtual machine (e.g. UTM or Parallels) and use the Linux AppImage inside it ([Section 2.2](#22-linux-1-click-appimage)). The AppImage is built for `x86_64`, so on Apple Silicon Macs the virtual machine must run `x86_64` Linux (UTM emulation) or an ARM Linux with Rosetta for Linux enabled.
 
 ### 2.4 Building from Source
 If deploying in a custom research laboratory environment, on high-performance computing clusters, or for contributing to development, NuTrackN can be compiled from source using standard C++17 compilers with either CMake or QMake.
@@ -431,6 +396,7 @@ sudo dnf install gcc-c++ cmake qt5-qtbase-devel libssh2-devel \
 ```
 
 ##### macOS (Apple Silicon via Homebrew)
+NuTrackN compiles on macOS, but it does not run there yet: the spectrum canvas needs ROOT's X11 graphics engine (see [Section 2.3](#23-macos-not-currently-supported)).
 ```bash
 brew install cmake qt@5 root libssh2
 ```
@@ -597,7 +563,7 @@ Once an SSH session is authenticated, NuTrackN's remote SFTP subsystem is global
 - **1D Spectrum Reading (`N` or Toolbar `Read`)**: The spectrum browser automatically defaults to your remote acquisition directory. Remote files are streamed over SFTP and staged in your high-speed local session cache (`~/.cache/nutrackn/remote/...`), allowing subsequent calculations, fits, and display zooms to execute at native NVMe speed.
 - **2D Coincidence Matrices (`Open CM` or `DQ`)**: Select and load 2D coincidence matrices (`.cmat`, `.mat`) directly from remote DAQ clusters or central experimental storage.
 - **Writing, Exporting & Uploading Spectra / Graphics / Reports**: Saving or exporting processed spectra (`OS` / **`Write`**), publication graphics (`O=` / **`Print`**), calculation logfiles (`DF` / **`Rec`**), or peak fit parameters to a remote directory automatically stages the file locally and uploads it to the remote destination over SFTP.
-- **Calibration & Efficiency File Management**: Load and save energy calibration files (`.cal`, `.ucal`), polynomial coefficient tables, efficiency spectra, and isotope energy reference libraries directly across the remote filesystem.
+- **Calibration & Efficiency File Management**: Load and save energy calibration files (`.cal`, `.mcal`, `.ucal`), efficiency spectra, and isotope energy reference libraries directly across the remote filesystem.
 - **Run-by-Run Gain Drift Calibration Integration**: The Run-by-Run Calibration Manager downloads batch run sequences and multi-detector spectra asynchronously in background worker threads, featuring live multi-file progress tracking without ever freezing GUI interaction or canvas rendering.
 
 ---
@@ -684,7 +650,7 @@ NuTrackN natively opens GASPware compressed 2D $\gamma$-$\gamma$ coincidence mat
 
 - **How to Open a Matrix**:
     - **Toolbar (`Open CM`) & Shortcut (`DQ`)**: Click **`Open CM`** in the lower-left button grid (or press **`D`** then **`Q`**) to launch `NuFileDialog` filtered for GASPware compressed coincidence matrices (`.cmat`).
-    - **Desktop File Association & Command Line**: On Linux (after `--install`) and macOS, double-clicking any `.cmat` file in your file manager—or passing it as a CLI argument (`nutrackn matrix.cmat`)—launches NuTrackN and opens the matrix directly.
+    - **Desktop File Association & Command Line**: On Linux (after `--install`), double-clicking any `.cmat` file in your file manager—or passing it as a CLI argument (`nutrackn matrix.cmat`)—launches NuTrackN and opens the matrix directly.
     - **Remote SSH/SFTP Access**: When an SSH session is active, `Open CM` lets you browse remote DAQ directories and caches the selected `.cmat` file locally before opening; the status bar displays `[Remote CM] <filename>`.
 - **Inspection & Total Projection (`MatrixDialog` & `Q`)**:
     - Upon opening, NuTrackN parses the compressed matrix header, tile descriptor table, symmetry mode (symmetric vs. asymmetric), axis resolutions, compression ratio, total counts, and 1D projections, then enables **`Gate CM`** and opens **`MatrixDialog`**.
@@ -1042,7 +1008,23 @@ In both **AutoFit Parameters** and **Multi-Peak Fit Parameters**, **$\text{RMS} 
 
 ---
 
-## 7. Standard Energy & Efficiency Calibration
+## 7. Energy Calibration & Efficiency Correction
+
+**Which tool to use:**
+
+| Situation | Tool |
+|---|---|
+| Uncalibrated spectrum of a multi-line source ($^{152}$Eu, $^{133}$Ba, $^{56}$Co, …) | **`AK`**, then **`Refine in DT...`** ([7.5](#75-automated-standard-radioisotope-calibration-ak), [7.6](#76-refining-a-calibration-with-autotrace--trackfit-dt)) |
+| Two peaks of known energy | **`K`** on two `R` markers, or **`Cal2P`** on fitted peaks ([7.3](#73-fast-2-point--linear-calibration-routines-k--cal2p)) |
+| Several fitted peaks of known energy, higher-order polynomial | **`DK`**, `Reference Fit` tab ([7.4](#74-full-polynomial-calibration-dialog-dk)) |
+| Coefficients already known, or a `.cal` / `.mcal` file | **`DK`**, `File Calibration` or `Manual Polynomial` tab ([7.2](#72-loading-from-file--manual-coefficient-entry-dk)) |
+| An approximate calibration to make precise | **`DT`** ([7.6](#76-refining-a-calibration-with-autotrace--trackfit-dt)) |
+| The same source on many spectra or detectors | **`AT`**, e.g. the macro `AT; *1` run as a cycle ([7.7](#77-unattended-recalibration-at--batch-trackfit-ct)) |
+| In-beam runs whose gain drifts from run to run | **`AR`** ([Section 8](#8-in-beam-run-by-run-drift-alignment-flagship-workflow)) |
+| Peak areas corrected for detector efficiency | **`DE`** ([7.8](#78-efficiency-correction-of-peak-areas-de)) |
+
+> [!NOTE]
+> **How long a calibration lasts:** a calibration belongs to the spectrum shown in its pad. It is kept when you step to the next or previous run (`*1` / `*2`) and when you load a matrix projection into the pad. It is **cleared when you open a new spectrum file**, and **nothing is kept after NuTrackN closes**. To reuse a calibration, save it to a `.cal` or `.mcal` file (**`Save...`** in **`DK`** or **`DT`**) and load it again with **`DK`**.
 
 ### 7.1 Calibration Physics Formulation
 Spectroscopy channel numbers ($ch$) are mapped to physical gamma-ray energies ($E$, in keV) using a polynomial calibration model (up to cubic in **`DK`**, or arbitrary order and piecewise multi-segment definitions in `.mcal` files evaluated via Horner's method):
@@ -1062,17 +1044,27 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 ### 7.2 Loading from File & Manual Coefficient Entry (`DK`)
 If you already have calibration parameters from an earlier experiment or external analysis, press **`DK`** (or click **`EnCal`** on the toolbar) to open the **Energy Calibration Manager** and apply them directly without re-fitting peaks:
 
+- **Status and `Disable Calibration`**: The top of the dialog shows whether the active spectrum is calibrated (single polynomial, or the number of piecewise segments). **`Disable Calibration`** removes the active spectrum's calibration at once: the axis, peak labels and readouts return to channels, and the console logs `Disabled energy calibration on pad (i, j)`. Save the calibration first if you want it back later.
+
 - **Load from File (`File Calibration (.mcal / .cal)` Tab)**:
-    - Click **`Browse...`** to load either a **GASP multi-detector `.mcal` file** (supporting per-detector piecewise polynomial segments) or a **simple `.cal` / `.dat` / `.txt` coefficient table**.
-    - Inspect the parsed detector list and per-segment polynomial coefficients (`Segment`, `Channel Limit`, `Order`, `A0`–`A3`), then apply the selected detector's calibration to the active pad—or match and apply across all pads in a multi-pad grid.
+    - Click **`Browse...`** to load a calibration file. Two formats are read, recognised from the file's content (not its extension); both are described in [Section 15.2](#152-file-format-specifications):
+        - **`.cal`, Xtrackn / gsort records**: one line per detector and run, `run det ncoef A0 A1 [A2 A3]`.
+        - **`.mcal`, GASPware multi-detector**: one line per detector, with optional piecewise segments.
+        - Any other file is refused with `Unrecognized calibration file format`.
+    - The detector list shows one entry per record, e.g. `Run 12, Detector 5 (Group 1, 1 segs)` (the run appears only for `.cal` records with a run number above `0`). A gsort file with many runs therefore lists every run of every detector. When the file is loaded, the entry for the active spectrum is selected: its detector (the spectrum number in a multi-spectrum file, e.g. `G0.0123#5` is detector 5) and its run (the file name's extension, `0123` is run 123). If the file has no entry for that run, the detector's run-`0` entry is selected, else its first entry, so check the selection before applying.
+    - If the same detector and run appear more than once (e.g. after an **`Append`** save), only the last entry is kept, and the status line says how many earlier entries were dropped.
+    - Inspect the parsed detector list and per-segment polynomial coefficients (`Segment`, `Channel Limit`, `Order`, `A0`–`A3`), then **`Apply to Active Spectrum`** applies the selected entry to the active pad.
+    - **`Apply to All Open Spectra`** gives every pad the entry of **its own** spectrum, matched the same way: detector = spectrum number in its multi-spectrum file, run = its file name's extension. An entry with run `0` applies to every run of that detector.
+        - Pads that cannot be matched are left unchanged and listed in the console: spectra not from a multi-spectrum file (2D-matrix projections, single-spectrum files) and detectors or runs the file has no entry for. Use **`Apply to Active Spectrum`** for those.
+        - If no pad can be matched, nothing is applied and a message explains why.
     - Use **`Save...`** at any time to export the current calibration back to `.mcal` or `.cal`.
     - **Saving into an existing file** (here, in **`DT`**, and wherever else **`Save...`** writes a calibration file) asks what to do. The same choices apply to remote files over SSH (NuTrackN downloads the file first and uploads the result):
         - **`Overwrite`**: replace the whole file with the calibration being saved.
-        - **`Merge`** (default): replace only the entries of the detector(s) being saved, matched by detector ID (the spectrum index) and run number, keep every other entry, and add the saved ones if missing. A `.mcal` file stays `.mcal`; anything else is rewritten as Xtrackn `.cal` records, so comment lines are lost and files in the older NuTrackN formats are converted.
-        - **`Append`**: add the new records at the end and leave the existing ones untouched. When a detector is listed more than once, NuTrackN uses its **last** entry (as gsort does with `NORUN`), and the loader reports how many earlier entries were superseded. Append is refused for files in the older NuTrackN formats; use **`Merge`** to convert them.
+        - **`Merge`** (default): replace only the entries of the detector(s) being saved, matched by detector ID (the spectrum index) and run number, keep every other entry, and add the saved ones if missing. A `.mcal` file stays `.mcal` and a `.cal` file stays Xtrackn records (comment lines in the file are not kept).
+        - **`Append`**: add the new records at the end and leave the existing ones untouched. When a detector is listed more than once for the same run, NuTrackN uses its **last** entry (as gsort does with `NORUN`), and the loader reports how many earlier entries were superseded.
         - **`Cancel`**: write nothing.
     - **Merge** and **Append** refuse a file NuTrackN cannot read as a calibration file; choose **`Overwrite`** or another file name. The result is logged in the console, e.g. `Calibration file …: merged detector 5 (1 replaced, 0 added); the file now holds 24 entries.`
-    - **`.cal` files are always legacy Xtrackn / gsort records** — one `run det ncoef A0 A1 [A2 A3]` line per detector, for one detector or a hundred, with no comment lines (gsort's `RECAL` stops reading at the first line it cannot parse). Spectra saved from **`DT`** or **`DK`** get run number `0`. Piecewise (multi-segment) calibrations cannot be written as `.cal`; save them as `.mcal`. See [Section 15.2](#152-file-format-specifications).
+    - **`.cal` files are always legacy Xtrackn / gsort records** — one `run det ncoef A0 A1 [A2 A3]` line per detector, for one detector or a hundred, with no comment lines (gsort's `RECAL` stops reading at the first line it cannot parse). **`DT`** and **`DK`** write the spectrum's run number, taken from its file name (`G0.0123` → run `123`), or `0` when the file name has no numeric extension. Piecewise (multi-segment) calibrations cannot be written as `.cal`; save them as `.mcal`. See [Section 15.2](#152-file-format-specifications).
 - **Manual Entry (`Manual Polynomial` Tab)**:
     - Type polynomial coefficients **`A(0)`** (Offset, keV), **`A(1)`** (Slope, keV/ch), **`A(2)`** (Quadratic, keV/ch²), and **`A(3)`** (Cubic, keV/ch³) directly by hand.
     - Verify your values before applying using the built-in **Interactive Calibration Tester** (`Test Channel` → live `Calculated Energy` readout in keV).
@@ -1092,6 +1084,7 @@ NuTrackN provides two quick first-order ($E(ch) = a_0 + a_1 \cdot ch$) calibrati
         - **Editing & removing points**: Channels can be corrected by hand, and the **`✕`** button drops a point (reducing $N$ by one). An energy typed into a row stays attached to that point when $N$ changes or the rows re-sort.
         - **Remembered energies**: Energies from previous **`Cal2P`** / **`DK`** calibrations are pre-filled only for points lying at (nearly) the same channel as before (within $\max(3\text{ ch},\ 0.5\%)$), and are shown at full precision (e.g. `1173.228`).
     3. Click **`OK`** to perform an ordinary least-squares linear fit across all $N$ points and apply it to the active spectrum.
+- **Keeping the result**: **`K`** and **`Cal2P`** have no save button. To write the calibration to a file, open **`DK`**: its **`Manual Polynomial`** tab is pre-filled with the active spectrum's calibration, and **`Save...`** writes it, asking what to do if the file exists ([Section 7.2](#72-loading-from-file--manual-coefficient-entry-dk)).
 
 ### 7.4 Full Polynomial Calibration Dialog (`DK`)
 Press **`DK`** (or click **`EnCal`** on the toolbar) and select the **`Reference Fit (2P / N-Points)`** tab to fit a multi-point polynomial energy calibration:
@@ -1103,7 +1096,7 @@ Press **`DK`** (or click **`EnCal`** on the toolbar) and select the **`Reference
     $$S = \sum_{i=1}^N \left( E_{\text{lit}, i} - \sum_{k=0}^{d} a_k ch_i^k \right)^2$$
 
 4. Inspect the fitted coefficients ($A(0) \dots A(d)$), per-point residuals $\Delta E_i = E_{\text{lit}, i} - E_{\text{calc}, i}$ displayed beside each row, and overall RMS residual (in keV).
-5. Click **`✓ Apply to Active Spectrum`** (or **`Apply to All Open Spectra`**) to activate the calibration, and **`Save...`** to export to `.mcal` or `.cal`.
+5. Click **`✓ Apply to Active Spectrum`** (or **`Apply to All Open Spectra`**) to activate the calibration, and **`Save...`** to export to `.mcal` or `.cal` (for an existing file you choose **`Overwrite`**, **`Merge`** or **`Append`**; see [Section 7.2](#72-loading-from-file--manual-coefficient-entry-dk)).
 
 ### 7.5 Automated Standard Radioisotope Calibration (`AK`)
 Press **`AK`** to open the **Automatic Energy Calibration (`AK`)** dialog:
@@ -1146,7 +1139,7 @@ Press **`DT`** (or click the **`DT`** toolbar button) to open the **AutoTrace / 
 4. **Inspect the fits**: The **All Fits** window opens automatically, showing every peak's spectrum slice with its fitted Gaussian and baseline. Click any tile to exclude or include that peak, change the **Polynomial Order**, and click **`✓ Accept Calibration`** to apply the result to the active spectrum (or **`Close / Return`** to keep editing). The same views are available in the main dialog:
     - **`📋 Table & Live Inspector`**: Per-line table (`Use`, `Ref (keV)`, `Pred. Ch`, `Centroid (ch)`, `Err`, `FWHM (keV)`, `Area`, `Recal (keV)`, `ΔE (keV)`, `Status`; residuals above `1 keV` are highlighted) plus a zoomed fit inspector for the selected line with an **Exclude / Include** toggle. The toggle (like the `Use` checkbox and the **Polynomial Order** selector) refits at once: with the `Coupled` engine the coupled fit is redone over the lines now included, seeded by their current centroids, so an excluded line no longer pulls on the shared position and width model; then the polynomial is refitted. Toggles made in the **View All Fits** grid are applied the same way when it closes. A line excluded *before* the trace has no fit to re-include: run **Auto-Trace** again.
     - **`👁 Multi-Peak Fit Grid (Xtrackn View)`**: All fits as clickable tiles; **`🔍 All Fits...`** reopens the dedicated window.
-5. **Review the calibration**: Select **Polynomial Order** 1–3 (default quadratic). With too few matched peaks the order is lowered to $N-2$, so one point stays spare and the RMS residual still checks the calibration (linear is the floor; with 2 peaks it is an exact line). A note under the equation says when this happened. Tick **`Allow exact fit`** to lower only to $N-1$ instead, e.g. a quadratic through 3 points: the curve then passes through every point, the RMS is `0` and checks nothing, and the note says so. AT always uses the $N-2$ rule. The weighted least-squares polynomial $E(ch) = \sum_k A_k\,ch^k$ over the checked, matched centroids is shown with its RMS residual and the engine used. Each point is weighted by $1/(\sigma_{ch}^2 (dE/dch)^2 + \sigma_E^2)$, with the centroid error $\sigma_{ch}$ floored at `0.02` ch and $\sigma_E$ the catalog energy uncertainty (`0` for custom lines). It is shown together with a linear resolution relation $\text{FWHM}(E) = a + b\,E$ fitted to the peak widths.
+5. **Review the calibration**: Select **Polynomial Order** 1–3 (default quadratic). With too few matched peaks the order is lowered to $N-2$, so one point stays spare and the RMS residual still checks the calibration (linear is the floor; with 2 peaks it is an exact line). A note under the equation says when this happened. Tick **`Allow exact fit`** to lower only to $N-1$ instead, e.g. a quadratic through 3 points: the curve then passes through every point, the RMS is `0` and checks nothing, and the note says so. AT always uses the $N-2$ rule. The weighted least-squares polynomial $E(ch) = \sum_k A_k\,ch^k$ over the checked, matched centroids is shown with its RMS residual and the engine used. Each point is weighted by $1/(\sigma_{ch}^2 (dE/dch)^2 + \sigma_E^2)$, with the centroid error $\sigma_{ch}$ floored at `0.02` ch and $\sigma_E$ the catalog energy uncertainty (`0` for custom lines).
 6. **Apply or save**: **`✓ Apply to Active Spectrum`**, **`Apply to All Open Spectra`** (every pad in the grid), or **`Save...`** to a `.cal` / `.mcal` file (local or remote). The file holds the active spectrum's index as its detector ID; for an existing file you choose **`Overwrite`**, **`Merge`** or **`Append`** ([Section 7.2](#72-loading-from-file--manual-coefficient-entry-dk)).
 
 ### 7.7 Unattended Recalibration (`AT`) & Batch TrackFit (`CT`)
@@ -1192,7 +1185,7 @@ Press **`DE`** to open the **Detector Efficiency Correction** dialog and choose 
     - The file is loaded and checked when you browse to it or finish typing its path; the status line shows how many channels were read. Negative values, or a file with no positive value, are refused. Channels holding `0` mean "no efficiency at that energy".
 - **`Efficiency Scaling Factor`** multiplies the efficiency (e.g. to turn a relative efficiency curve into an absolute one).
 - **`Test Energy (keV)`** shows the efficiency at any energy, in both modes.
-- **`Apply`** / **`OK`** put the correction in force (and log it in the console); **`Cancel`** keeps the previous one. The correction stays in force for the whole session, for every spectrum, until changed.
+- **`Apply`** / **`OK`** put the correction in force (and log it in the console); **`Cancel`** keeps the previous one. The correction stays in force for the whole session, for every spectrum, until changed. It is **not kept after NuTrackN closes**: save the polynomial with **`Save to .eff...`** and reload it next time with **`Load from .eff...`** (in Spectrum mode, browse to the same efficiency file again).
 
 Where the corrected areas appear (calibrated spectra only, since the efficiency is evaluated at the peak **energy**; on an uncalibrated spectrum the correction is skipped):
 
@@ -1690,7 +1683,7 @@ One line per detector: group, detector ID, number of segments, then for each seg
 ```
 
 #### Energy Calibration File (`.cal`, legacy Xtrackn / gsort records)
-The same format whether it holds one detector or many, as written by legacy Xtrackn `CT` (`CALnnn.DAT`) and read by gsort `RECAL`: one record per detector (and run), `run det ncoef A0 A1 [A2 A3]`, read list-directed. There are no comment lines: gsort stops reading at the first line it cannot parse. **`DT`** and **`DK`** write run `0`; the run-by-run export of **`AR`** ([Section 8](#8-in-beam-run-by-run-drift-alignment-flagship-workflow)) writes the run number of each record, in the legacy fixed columns `(I5,I5,I3,F10.3,F10.6,ES14.6)`.
+The same format whether it holds one detector or many, as written by legacy Xtrackn `CT` (`CALnnn.DAT`) and read by gsort `RECAL`: one record per detector (and run), `run det ncoef A0 A1 [A2 A3]`, read list-directed. There are no comment lines: gsort stops reading at the first line it cannot parse. **`DT`** and **`DK`** write the run number from the spectrum's file name (`0` if it has none); the run-by-run export of **`AR`** ([Section 8](#8-in-beam-run-by-run-drift-alignment-flagship-workflow)) writes the run number of each record, in the legacy fixed columns `(I5,I5,I3,F10.3,F10.6,ES14.6)`.
 ```text
     0    0  3 -4.52109000e-01  4.99812000e-01  1.04210000e-07
     0    5  3 -3.87000000e-01  5.00131000e-01  9.87000000e-08
@@ -1699,7 +1692,7 @@ The same format whether it holds one detector or many, as written by legacy Xtra
     1    1  2    -0.512  0.499821
     2    1  2    -0.512  0.499834
 ```
-If a detector appears more than once for the same run (e.g. after an **Append** save), its last entry is used. NuTrackN also still reads its older `.cal` layouts (a bare `A0 A1 [A2 A3]` line, or `detId A0 A1 …` lines); a **Merge** save converts them to records.
+If a detector appears more than once for the same run (e.g. after an **Append** save), its last entry is used. These two formats are the only calibration files NuTrackN reads.
 
 #### Run-by-Run Extended Uncertainty Calibration File (`.ucal`)
 ```text
@@ -1732,7 +1725,7 @@ NuTrackN strictly enforces **0-indexed channel numbering** across all data struc
 
 ### 15.4 System Requirements & Supported Platforms
 - **Linux**: Ubuntu 20.04+, Debian 11+, Fedora 36+, Arch Linux, CentOS/RHEL 8+ (AppImage or Native CMake build).
-- **macOS**: macOS 11.0 (Big Sur) through macOS 15.0+ (Sequoia) exclusively on Apple Silicon (M1/M2/M3/M4/M5). Legacy Intel Core Macs are neither supported nor planned.
+- **macOS**: not currently supported (see [Section 2.3](#23-macos-not-currently-supported)).
 - **Hardware**:
   - Minimum: 2 GB RAM, 1 GHz Dual-Core CPU, $1280 \times 800$ display.
   - Recommended: 8 GB RAM, Quad-Core CPU, OpenGL 3.3+ acceleration, 4K High-DPI display.

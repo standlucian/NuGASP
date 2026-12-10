@@ -72,6 +72,15 @@ public:
     const std::string &GetSourceFilePath() const { return fSourceFilePath; }
 
     /**
+     * @brief Records which spectrum of its source file this is (GASP multi-spectrum files such as
+     *        G0.0123 hold one spectrum per detector, so index = detector number). LoadFromData()
+     *        resets it, so projections and other derived spectra carry no detector.
+     */
+    void SetSpectrumSource(int index, int countInFile) { fSpectrumIndex = index; fSpectrumCount = countInFile; }
+    int GetSpectrumIndex() const { return fSpectrumIndex; }
+    bool IsFromMultiSpectrumFile() const { return fSpectrumCount > 1 && fSpectrumIndex >= 0; }
+
+    /**
      * @brief Loads spectrum data from an in-memory vector of channel counts.
      * @param data Vector of channel count values.
      * @param sourcePath Optional path to the source file for display/provenance.
@@ -90,6 +99,8 @@ private:
     Double_t fCalibA1{1.0};
     Double_t fCalibA2{0.0};
     std::string fSourceFilePath;
+    int fSpectrumIndex{-1};
+    int fSpectrumCount{0};
     std::vector<CalibSegment> fCalibSegments;
 };
 

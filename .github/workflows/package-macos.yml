@@ -1,12 +1,10 @@
 name: Build & Package macOS (Apple Silicon ARM64)
 
+# macOS is on hold: the app packages and starts, but ROOT's Cocoa backend cannot draw into the
+# embedded Qt canvas (gVirtualX->AddWindow(winId) -> "requested non-existing drawable 0", then a
+# segfault). No DMG is built on push or attached to releases; run manually to work on the port.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
 
 permissions:
   contents: write

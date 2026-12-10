@@ -145,14 +145,11 @@ private:
     int m_polyOrder{1};
     bool m_allowExactFit{false};
     double m_rmsResidual{0.0};
-    double m_fwhmIntercept{0.0};
-    double m_fwhmSlope{0.0};
     bool m_accepted{false};
 
     QLabel *m_lblSummary{nullptr};
     QLabel *m_lblEquation{nullptr};
     QLabel *m_lblRms{nullptr};
-    QLabel *m_lblFwhm{nullptr};
     QComboBox *m_comboPolyOrder{nullptr};
     std::vector<PeakFitTileWidget*> m_tiles;
 };
@@ -161,7 +158,7 @@ private:
  * @brief AutoTrace / TrackFit calibration manager dialog (DT).
  *
  * Automates reference peak search, Gaussian + background fitting,
- * multi-order polynomial energy calibration, resolution (FWHM) calibration,
+ * multi-order polynomial energy calibration,
  * visual fit inspection, and residuals analysis.
  */
 class TrackFitDialog : public QDialog
@@ -251,14 +248,11 @@ private:
     // Regression summary
     QLabel *m_lblEquation{nullptr};
     QLabel *m_lblRmsResidual{nullptr};
-    QLabel *m_lblFwhmEquation{nullptr};
 
     // State
     std::vector<ReferenceGamma> m_currentRefLines;
     std::vector<TrackFitPeakResult> m_peakResults;
     std::vector<double> m_calibCoeffs; // [A0, A1, A2, ...]
-    double m_fwhmIntercept{0.0};
-    double m_fwhmSlope{0.0};
     double m_rmsResidualKeV{0.0};
     bool m_fitSuccess{false};
     int m_selectedPeakIndex{0};
