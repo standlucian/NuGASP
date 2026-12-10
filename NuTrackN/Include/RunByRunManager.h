@@ -121,10 +121,6 @@ public:
     explicit RunByRunManager(QMainCanvas *mainCanvas, QWidget *parent = nullptr);
     ~RunByRunManager() override;
 
-    // CT entry point: start from the canvas spectrum's gain and the session's reference
-    // lines. Does not touch the canvas calibration (unlike editing the dispersion box).
-    void prefillFromCalibration(double dispersion, const std::vector<AnchorPeakDef> &anchors);
-
 private slots:
     void onBrowseRunsClicked();
     void onAddAnchorClicked();
@@ -140,6 +136,7 @@ private slots:
     void onCellDoubleClicked(int row, int col);
     void onDetectorPlotSelectionChanged(int detIdx);
     void onDispersionChanged(double value);
+    void updateDetectorRangeFromFileSize();
 
     // Download worker slots
     void onDownloadRunStarted(int runIndex, int totalRuns, const QString &fileName);
@@ -193,6 +190,9 @@ private:
     QSpinBox               *m_spinDetStart{nullptr};
     QSpinBox               *m_spinDetEnd{nullptr};
     QComboBox              *m_comboChannelLength{nullptr};
+    QLabel                 *m_lblFileLayout{nullptr};
+    double                  m_lastDispersion{1.0}; // previous Nominal Dispersion, to rescale anchor channels
+    qint64                  m_firstRunSize{0};   // bytes in the first run file (sets the detector count)
     QDoubleSpinBox         *m_spinDispersion{nullptr};
     QCheckBox              *m_chkQuadratic{nullptr};
     QDoubleSpinBox         *m_spinDriftTolerance{nullptr};

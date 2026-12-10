@@ -46,6 +46,7 @@
 #include <QPaintEvent>
 #include <QEvent>
 #include <QRegularExpression>
+#include <QLocale>
 #include <QTextStream>
 #include <cmath>
 
@@ -864,17 +865,7 @@ void RunByRunManager::setupUI()
     m_spinDetEnd = new QSpinBox(this);
     m_spinDetEnd->setRange(0, 255);
 
-    // Auto-detect number of detectors from first file size
-    int defaultEndDet = 24;
-    if (!m_runFilePaths.empty()) {
-        qint64 fSize = QFileInfo(m_runFilePaths.front()).size();
-        if (fSize % (65536 * 4) == 0) {
-            defaultEndDet = std::max(0, static_cast<int>(fSize / (65536 * 4)) - 1);
-        } else if (fSize % (4096 * 4) == 0) {
-            defaultEndDet = std::max(0, static_cast<int>(fSize / (4096 * 4)) - 1);
-        }
-    }
-    m_spinDetEnd->setValue(defaultEndDet);
+    m_spinDetEnd->setValue(24);
 
     detLayout->addWidget(new QLabel(tr("From:"), this));
     detLayout->addWidget(m_spinDetStart);
@@ -923,6 +914,30 @@ void RunByRunManager::setupUI()
     QLabel *lblDispInfo = new QLabel(tr("<i>Initial search centroids scale as E / dispersion for all anchor lines</i>"), this);
     lblDispInfo->setStyleSheet("color: #78909c;");
     setupGrid->addWidget(lblDispInfo, 3, 2, 1, 2);
+
+    // Row 4: file layout implied by the file size and the chosen channel length
+    m_lblFileLayout = new QLabel(this);
+    m_lblFileLayout->setWordWrap(true);
+    setupGrid->addWidget(m_lblFileLayout, 4, 0, 1, 4);
+
+    // A file of N spectra x L channels x 4 bytes cannot be told apart from one of 2N x L/2:
+    // take the channel length from the canvas spectrum when it belongs to this run series
+    // (its length was detected on import), then derive the detector count from the file size.
+    if (!m_runFilePaths.empty()) {
+        m_firstRunSize = QFileInfo(m_runFilePaths.front()).size();
+        if (m_mainCanvas) {
+            const QString canvasFile = m_mainCanvas->getCurrentSpectrumFile();
+            const int canvasLen = m_mainCanvas->getCurrentSpectrumLength();
+            const bool sameSeries = !canvasFile.isEmpty() &&
+                QFileInfo(canvasFile).dir() == QFileInfo(m_runFilePaths.front()).dir() &&
+                QFileInfo(canvasFile).fileName().startsWith(m_commonPrefix, Qt::CaseInsensitive);
+            const int idx = sameSeries ? m_comboChannelLength->findData(canvasLen) : -1;
+            if (idx >= 0) m_comboChannelLength->setCurrentIndex(idx);
+        }
+    }
+    connect(m_comboChannelLength, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) { updateDetectorRangeFromFileSize(); });
+    updateDetectorRangeFromFileSize();
 
     mainLayout->addWidget(grpSetup);
 
@@ -1318,52 +1333,51 @@ void RunByRunManager::populateAnchorTable()
 }
 
 //==============================================================================
-// prefillFromCalibration
-//==============================================================================
-void RunByRunManager::prefillFromCalibration(double dispersion, const std::vector<AnchorPeakDef> &anchors)
-{
-    if (dispersion > 0.0 && m_spinDispersion) {
-        // Blocked: onDispersionChanged would reset the anchors and overwrite the
-        // canvas spectrum's calibration with (0, dispersion).
-        const QSignalBlocker blocker(m_spinDispersion);
-        m_spinDispersion->setValue(dispersion);
-    }
-    if (!anchors.empty()) {
-        m_anchors = anchors;
-        populateAnchorTable();
-    }
-}
-
-//==============================================================================
 // onDispersionChanged
 //==============================================================================
 void RunByRunManager::onDispersionChanged(double val)
 {
     if (val <= 0.0) return;
+    // Anchor channels, widths and windows are in channels: rescale them with the dispersion
+    // (keeping values measured by Grab Parameters or read from a file) instead of resetting
+    // them to defaults. The canvas spectrum's own calibration is never touched.
+    const double scale = (m_lastDispersion > 0.0) ? m_lastDispersion / val : 1.0;
+    m_lastDispersion = val;
+    syncAnchorsFromTable();
     for (auto &anc : m_anchors) {
-        anc.initialChannel = anc.physicalEnergy / val;
-        anc.expectedFwhmCh = 3.5 / val;
-        anc.searchWindowCh = 5.0 / val;
+        if (anc.initialChannel > 0.0) anc.initialChannel *= scale;
+        anc.expectedFwhmCh *= scale;
+        anc.searchWindowCh *= scale;
     }
     populateAnchorTable();
+}
 
-    // Ponk dispersion into active histogram calibration if currently displaying a spectrum on canvas
-    if (m_mainCanvas) {
-        const int sel_i = m_mainCanvas->SelectedElement_i;
-        const int sel_j = m_mainCanvas->SelectedElement_j;
-        if (sel_i >= 1 && sel_i < 12 && sel_j >= 1 && sel_j < 12) {
-            TracknHistogram *tHist = dynamic_cast<TracknHistogram*>(m_mainCanvas->HijF[sel_i][sel_j]);
-            if (tHist) {
-                tHist->SetCalibration(0.0, val, 0.0);
-                m_mainCanvas->renderPeakLabels(sel_i, sel_j);
-                m_mainCanvas->updateAxisStatusLabels();
-                if (m_mainCanvas->canvas && m_mainCanvas->canvas->getCanvas()) {
-                    m_mainCanvas->canvas->getCanvas()->Modified();
-                    m_mainCanvas->canvas->getCanvas()->Update();
-                }
-            }
-        }
+//==============================================================================
+// updateDetectorRangeFromFileSize
+//==============================================================================
+// Run files hold one spectrum per detector (32-bit channels). The detector count
+// follows from the file size and the CHOSEN channel length; the size alone cannot
+// tell 16 x 8k from 2 x 64k, so the channel length is never guessed from it.
+void RunByRunManager::updateDetectorRangeFromFileSize()
+{
+    if (!m_lblFileLayout || !m_comboChannelLength || !m_spinDetEnd) return;
+    const int len = m_comboChannelLength->currentData().toInt();
+    if (m_firstRunSize <= 0 || len <= 0) {
+        m_lblFileLayout->clear();
+        return;
     }
+    const qint64 perSpectrum = static_cast<qint64>(len) * 4;
+    const QString sizeText = QLocale(QLocale::C).toString(m_firstRunSize);
+    if (m_firstRunSize % perSpectrum != 0) {
+        m_lblFileLayout->setText(tr("<font color='#e57373'>The first run file (%1 bytes) is not a whole number of "
+                                    "%2-channel spectra: check Spectrum Channels.</font>").arg(sizeText).arg(len));
+        return;
+    }
+    const int nSpectra = static_cast<int>(m_firstRunSize / perSpectrum);
+    m_spinDetEnd->setValue(std::max(0, nSpectra - 1));
+    m_lblFileLayout->setText(tr("<i>First run file: %1 bytes = %2 detector%3 × %4 channels (32-bit). "
+                                "If the detector count looks wrong, change Spectrum Channels.</i>")
+                                 .arg(sizeText).arg(nSpectra).arg(nSpectra == 1 ? "" : "s").arg(len));
 }
 
 void RunByRunManager::onBrowseRunsClicked()
@@ -1487,13 +1501,8 @@ void RunByRunManager::onBrowseRunsClicked()
             }
         }
 
-        if (fSize % (65536 * 4) == 0 && fSize > 0) {
-            m_spinDetEnd->setValue(std::max(0, static_cast<int>(fSize / (65536 * 4)) - 1));
-            m_comboChannelLength->setCurrentIndex(0); // 65536
-        } else if (fSize % (4096 * 4) == 0 && fSize > 0) {
-            m_spinDetEnd->setValue(std::max(0, static_cast<int>(fSize / (4096 * 4)) - 1));
-            m_comboChannelLength->setCurrentIndex(3); // 4096
-        }
+        m_firstRunSize = fSize;
+        updateDetectorRangeFromFileSize();   // keeps the chosen channel length
 
         // Initialize 2D grid matrix immediately so user sees all runs & detectors
         const int dStart = m_spinDetStart->value();

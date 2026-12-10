@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NuTrackN User Manual (Version 2.1.5)</title>
+  <title>NuTrackN User Manual (Version 2.1.6)</title>
   
   <!-- KaTeX for rendering formulas -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -342,7 +342,7 @@
           color: #64748b;
         }
         @bottom-right {
-          content: "NuTrackN User Manual (v2.1.5)";
+          content: "NuTrackN User Manual (v2.1.6)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -359,7 +359,7 @@
           color: #64748b;
         }
         @bottom-left {
-          content: "NuTrackN User Manual (v2.1.5)";
+          content: "NuTrackN User Manual (v2.1.6)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -513,7 +513,7 @@
   <div class="container">
     <div class="title-page">
 <h1>NuTrackN (NuGASP) Official User Manual</h1>
-<p><strong>Version 2.1.5</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
+<p><strong>Version 2.1.6</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
 <strong>Architecture</strong>: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine<br />
 <strong>Quick Help Shortcut</strong>: Press <strong><code>H</code></strong> or <strong><code>?</code></strong> (or <strong><code>F1</code></strong>) on the spectrum canvas at any time.</p>
 </div>
@@ -521,7 +521,7 @@
 <div class="inside-cover-page">
   <div class="colophon">
     <div class="colophon-title">NuTrackN Official User Manual</div>
-    <div class="colophon-meta">Release Version 2.1.5 (2026 Edition)</div>
+    <div class="colophon-meta">Release Version 2.1.6 (2026 Edition)</div>
 
     <div class="colophon-block">
       <strong>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</strong><br>
@@ -542,7 +542,7 @@
 
     <div class="colophon-block">
       <strong>Standard Academic Citation:</strong><br>
-      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.5, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
+      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.6, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
     </div>
 
     <div class="colophon-notice">
@@ -622,8 +622,8 @@
 <li><a href="#78-efficiency-correction-of-peak-areas-de">7.8 Efficiency Correction of Peak Areas (<code>DE</code>)</a></li>
 </ul>
 </li>
-<li><a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)</a><ul>
-<li><a href="#81-physics-of-thermal--rate-gain-drifts-in-long-experiments">8.1 Physics of Thermal &amp; Rate Gain Drifts in Long Experiments</a></li>
+<li><a href="#8-in-beam-run-by-run-drift-alignment">8. In-Beam Run-by-Run Drift Alignment</a><ul>
+<li><a href="#81-gain-drift-in-long-experiments-and-what-ar-does">8.1 Gain Drift in Long Experiments, and What AR Does</a></li>
 <li><a href="#82-sequence-preparation--anchor-peak-configuration">8.2 Sequence Preparation &amp; Anchor Peak Configuration</a></li>
 <li><a href="#83-automated-drift-tracking-engine">8.3 Automated Drift Tracking Engine</a></li>
 <li><a href="#84-status-interpretation-ok-intervene-and-failed">8.4 Status Interpretation: OK, INTERVENE, and FAILED</a></li>
@@ -863,13 +863,13 @@ NuTrackN keyboard commands are executed directly on the interactive spectrum can
 <p>If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:</p>
 <blockquote>
 <p><strong>Text Citation:</strong><br />
-L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.5, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
+L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.6, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
 </blockquote>
 <pre><code class="language-bibtex">@misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.5},
+  version      = {2.1.6},
   institution  = {Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -1732,7 +1732,7 @@ On very high-statistics HPGe peaks ($10^5\text{–}10^7$ counts/channel), pure P
 </tr>
 <tr>
 <td>In-beam runs whose gain drifts from run to run</td>
-<td><strong><code>AR</code></strong> (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>)</td>
+<td><strong><code>AR</code></strong> (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>)</td>
 </tr>
 <tr>
 <td>Peak areas corrected for detector efficiency</td>
@@ -1874,7 +1874,7 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <li><strong>Pass 1</strong>: For each checked line, NuTrackN predicts its channel (step 2), takes the highest bin within the window, requires it to stand at least 5 counts above the lower of the two window-edge bins, and fits a Gaussian plus linear background (falling back to a pure Gaussian if that fit fails). A fit is accepted when its centroid stays inside the fit window and its FWHM lies between <code>0.8</code> and <code>50</code> channels.</li>
 <li><strong>Shared peaks</strong>: If two lines end up fitted to the same peak (centroids closer than half a FWHM — typically a weak line next to a strong one within the window), only the line predicted closer to it keeps the fit; the other is marked <code>Shared peak</code> and left to Pass 2.</li>
 <li><strong>Pass 2</strong>: If at least two peaks matched, every line is re-predicted from them (quadratic from 4 matched peaks, linear otherwise) and searched again in a narrow window of $\pm\max(3,\ 0.75\,\text{FWHM})$ channels (never wider than <code>Window</code>). This recovers missed lines and resolves close pairs such as 152Eu 1085.8 / 1089.7 keV; the shared-peak check is applied again afterwards.</li>
-<li><strong>Coupled refit</strong> (<code>Coupled</code> engine): all matched peaks are refitted at once with the same engine AR uses (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>), a port of legacy Xtrackn <code>boundfit</code>. Peak positions are not free: they follow one shared calibration polynomial (quadratic when the requested order is ≥ 2 and at least 4 peaks matched — 3 with <strong><code>Allow exact fit</code></strong> — otherwise linear), and every peak width follows one shared $\sigma^2(E) = w_0 + w_1 E$. Each peak keeps only its own amplitude, and each fit region its own flat background (shaped by a SNIP continuum estimate; overlapping regions are merged). The fit maximises a Poisson likelihood in two passes — widths frozen, then released — so strong peaks steady the positions of weak ones. The reported centroid is the background-subtracted centroid of the data within $\pm 1.8\sigma$ of the coupled position. If the coupled fit fails (it handles at most 32 peaks), DT keeps the independent fits, says so next to the RMS residual, and logs the reason in the console.</li>
+<li><strong>Coupled refit</strong> (<code>Coupled</code> engine): all matched peaks are refitted at once with the same engine AR uses (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>), a port of legacy Xtrackn <code>boundfit</code>. Peak positions are not free: they follow one shared calibration polynomial (quadratic when the requested order is ≥ 2 and at least 4 peaks matched — 3 with <strong><code>Allow exact fit</code></strong> — otherwise linear), and every peak width follows one shared $\sigma^2(E) = w_0 + w_1 E$. Each peak keeps only its own amplitude, and each fit region its own flat background (shaped by a SNIP continuum estimate; overlapping regions are merged). The fit maximises a Poisson likelihood in two passes — widths frozen, then released — so strong peaks steady the positions of weak ones. The reported centroid is the background-subtracted centroid of the data within $\pm 1.8\sigma$ of the coupled position. If the coupled fit fails (it handles at most 32 peaks), DT keeps the independent fits, says so next to the RMS residual, and logs the reason in the console.</li>
 <li>The <strong>Status</strong> column reports <code>✓ Matched</code>, <code>Low Counts</code> (no acceptable peak), <code>Out of Range</code> (predicted outside the spectrum), <code>Shared peak</code> (lost a peak to a closer line), or <code>Excluded</code>. Every trace starts from scratch: lines excluded at trace time carry no old fit results.</li>
 </ul>
 </li>
@@ -1913,7 +1913,7 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 </ol>
 <p>The settings <code>AT</code> reuses come from whichever of <code>AK</code> or <code>DT</code> set the source last: source and checked lines, AK's slope/offset limits and peak sigma/threshold (as last used in AK, or the defaults), and DT's window, fit width, polynomial order and fit engine. If any step or check fails, <code>AT</code> prints why and <strong>leaves the calibration unchanged</strong>.</p>
 <p>Once a source is set, <code>AT</code> needs no input, so it also works as a macro token (<a href="#102-supported-automation-tokens--command-strings">Section 10.2</a>). For example, a macro <code>AT; *1</code> run as a cycle recalibrates one detector after another.</p>
-<p><strong><code>CT</code> — legacy batch TrackFit, replaced by <code>AR</code>.</strong> <code>CT</code> is a legacy Xtrackn command: it ran the DT fit over a list of spectra, pre-aligning each to the previous one with a whole-spectrum gain fit, pausing on large gain jumps, and writing one calibration record per run (<code>CALnnn.DAT</code>). NuTrackN has no separate <code>CT</code> implementation: the <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>) <strong>completely replaces it</strong>, covering the same pipeline with coupled fits, drift diagnostics and Xtrackn-compatible <code>.cal</code> export. <strong><code>CT</code></strong> is kept only as a shortcut for users used to Xtrackn: pressing it opens AR.</p>
+<p><strong><code>CT</code> — legacy batch TrackFit, replaced by <code>AR</code>.</strong> <code>CT</code> is a legacy Xtrackn command: it ran the DT fit over a list of spectra, pre-aligning each to the previous one with a whole-spectrum gain fit, pausing on large gain jumps, and writing one calibration record per run (<code>CALnnn.DAT</code>). NuTrackN has no separate <code>CT</code> implementation: the <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>) <strong>completely replaces it</strong>, covering the same pipeline with coupled fits, drift diagnostics and Xtrackn-compatible <code>.cal</code> export. <strong><code>CT</code></strong> is kept only as a shortcut for users used to Xtrackn: pressing it opens AR.</p>
 <h3 id="78-efficiency-correction-of-peak-areas-de">7.8 Efficiency Correction of Peak Areas (<code>DE</code>)</h3>
 <p><strong><code>DE</code></strong> defines a full-energy-peak efficiency $\epsilon(E)$ by which reported peak areas are corrected, as legacy Xtrackn <code>DE</code> did. It does <strong>not</strong> fit an efficiency curve: the curve (or efficiency spectrum) comes from your own efficiency calibration. Once set, every peak area is also reported divided by the efficiency at the peak's energy:
 $$A_{\text{corr}} = \frac{A}{\epsilon(E)}, \qquad \sigma_{A,\text{corr}} = \frac{\sigma_A}{\epsilon(E)}$$
@@ -1947,24 +1947,78 @@ The error carries only the area's statistical error; the efficiency's own uncert
 </section>
 
 <section class="chapter-container" id="chapter-8">
-<h2 id="8-in-beam-run-by-run-drift-alignment-flagship-workflow" class="chapter-heading">8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)</h2>
+<h2 id="8-in-beam-run-by-run-drift-alignment" class="chapter-heading">8. In-Beam Run-by-Run Drift Alignment</h2>
 
-<h3 id="81-physics-of-thermal--rate-gain-drifts-in-long-experiments">8.1 Physics of Thermal &amp; Rate Gain Drifts in Long Experiments</h3>
-<p>Modern nuclear physics experiments typically collect data over several days or weeks across dozens or hundreds of individual runs. Environmental temperature swings in experimental vaults and fluctuating beam currents cause subtle shifts in photomultiplier or preamplifier gains. If uncorrected, summing these runs results in severe Doppler/energy resolution degradation.</p>
-<p>NuTrackN's <strong>Run-by-Run Drift Alignment Manager (<code>AR</code>)</strong> solves this by tracking known anchor photopeaks run-by-run and computing precise time-dependent calibration polynomials.</p>
-<pre><code>  Run 001: ──────[ Peak 1332 keV: ch 2664.2 ]──────&gt; Calib a1 = 0.50000 keV/ch
-  Run 045: ──────[ Peak 1332 keV: ch 2668.5 ]──────&gt; Calib a1 = 0.49919 keV/ch (Thermal Drift)
-  Run 120: ──────[ Peak 1332 keV: ch 2661.1 ]──────&gt; Calib a1 = 0.50058 keV/ch (Rate Shift)
+<h3 id="81-gain-drift-in-long-experiments-and-what-ar-does">8.1 Gain Drift in Long Experiments, and What AR Does</h3>
+<p>An in-beam experiment collects data for days or weeks, split into dozens or hundreds of runs. Over that time the gain and offset of each detector's signal chain drift: preamplifier and amplifier gains and ADC offsets change with temperature, and high or changing count rates shift the baseline. A peak therefore sits at slightly different channels from run to run. If the runs are summed without correcting this, every peak in the sum is the overlay of shifted copies: it broadens, shifts, or splits in two.</p>
+<div class="alert alert-important"><div class="alert-title">IMPORTANT</div>
+<p><strong>Calibrate first, then align.</strong> AR does <strong>not</strong> calibrate: it only <strong>aligns</strong> runs that are already calibrated. Before using AR, calibrate every detector, preferably from <strong>separate calibration-source runs</strong> (e.g. $^{152}$Eu measured before and after the experiment) with <strong><code>AK</code></strong>, <strong><code>DT</code></strong> or <strong><code>AT</code></strong> (<a href="#7-energy-calibration--efficiency-correction">Chapter 7</a>), and sort the in-beam runs with that calibration, so that every detector's spectra share the same dispersion (e.g. <code>0.5 keV/ch</code>). AR then corrects only the small drift that remains from run to run.</p>
+</div>
+<p><strong>What AR does:</strong> the <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> puts every detector of every run on one common channel scale. You give it the common <strong>Nominal Dispersion</strong> $D$ (keV/ch) and a few <strong>anchor lines</strong> of known energy. In each run and detector, AR fits the anchors and finds the linear (or quadratic) correction that moves each anchor of energy $E$ to channel $E/D$. The correction coefficients are relative: the gain term is close to <code>1</code>. After gsort applies them run by run, all runs and detectors can be summed without broadening. AR does not model drift over time: each run gets its own correction, from its own data.</p>
+<p>For example, with $D = 0.5$ keV/ch the 511 keV annihilation line belongs at channel <code>1022.0</code>:</p>
+<pre><code>  Run 001: 511 keV at ch 1022.0  -&gt;  gain correction 1.00000
+  Run 045: 511 keV at ch 1023.6  -&gt;  gain correction 0.99844
+  Run 120: 511 keV at ch 1020.4  -&gt;  gain correction 1.00157
 </code></pre>
-<h3 id="82-sequence-preparation--anchor-peak-configuration">8.2 Sequence Preparation &amp; Anchor Peak Configuration</h3>
+<p>A spread of 3.2 channels is 1.6 keV, comparable to the FWHM of an HPGe detector at 511 keV. Summed without correction, these runs would give a visibly broadened 511 keV peak.</p>
+<p><strong>When to use AR instead of <code>AT</code> / <code>DT</code>:</strong></p>
+<ul>
+<li><strong><code>AT</code> / <code>DT</code></strong> (<a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">Section 7.6</a>, <a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>): <strong>calibrate</strong> a spectrum, usually from a calibration source with many lines. Use them on the source runs.</li>
+<li><strong><code>AR</code></strong>: <strong>align</strong> many runs × many detectors of <strong>in-beam data</strong>, where no calibration source is present. The anchors are lines in the data themselves: the 511 keV annihilation line, background lines such as $^{40}$K (1460.8 keV) or $^{208}$Tl (2614.5 keV), or strong, well-known transitions of the reaction. The defaults are 238.97, 511.00 and 1055.00 keV; set your own for each experiment.</li>
+</ul>
+<p><strong>Input and output:</strong></p>
+<ul>
+<li><strong>Input</strong>: the calibrated in-beam run files (e.g. <code>G0.0001</code>, <code>G0.0002</code>, …; the run number is the file name's extension), each holding one spectrum per detector.</li>
+<li><strong>Output</strong>: one correction per detector and run, exported as legacy <code>.cal</code> records (<code>run det ncoef A0 A1 …</code>) that gsort's <code>RECAL</code> applies run by run before the runs are summed (<a href="#87-export-formats-legacy-gasp-cal-vs-extended-multi-order-ucal">Section 8.7</a>). AR replaces legacy Xtrackn <code>CT</code> (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</li>
+</ul>
+<p><strong>The workflow:</strong></p>
 <ol>
-<li>Open the <strong>Run-by-Run Manager</strong> by pressing <strong><code>AR</code></strong> or clicking the <strong>Run-by-Run</strong> toolbar button. <strong><code>CT</code></strong> opens it too, pre-filled from the active spectrum (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</li>
-<li><strong>Load Run Sequence &amp; Configure Detector Array</strong>:</li>
-<li>Select a sequence file or batch directory containing spectra for all experimental runs (e.g., <code>run0001.spe</code> through <code>run0250.spe</code>), either locally or over an active SSH session.</li>
-<li>Specify the <strong>Detector Range</strong> (<code>detectorStart</code> to <code>detectorEnd</code>, e.g., Detectors <code>0</code> to <code>24</code>), <strong>Spectrum Channel Length</strong> (e.g., <code>4096</code> (4k), <code>8192</code> (8k), <code>16384</code> (16k), <code>65536</code> (64k)), <strong>Binary Format</strong> (<code>LongInt32</code>, <code>ShortInt16</code>, <code>Float32</code>, etc.), <strong>Nominal Dispersion</strong> (in keV/ch, e.g., <code>1.0</code> or <code>0.5</code>), and <strong>Polynomial Order</strong> (Linear $a_0, a_1$ or Quadratic $a_0, a_1, a_2$).</li>
-<li><strong>Configure Anchor Peaks</strong>:</li>
-<li>Add 1 to 5 prominent, well-isolated reference gamma lines present throughout the beam time (e.g., 511.0 keV annihilation, 1460.8 keV $^{40}\text{K}$, or strong in-beam reaction transitions).</li>
-<li>Enter physical energy ($E_{ref} \pm \sigma_E$ in keV), reference channel ($ch_{ref}$, or <code>0</code> for auto-find from nominal dispersion), minimum required peak counts, expected FWHM, and the <strong>Search Window</strong> ($\pm \Delta ch$, default: $\pm 5$ channels).</li>
+<li>Choose the run files, the nominal dispersion and the anchor lines (<a href="#82-sequence-preparation--anchor-peak-configuration">Section 8.2</a>).</li>
+<li>AR tracks the anchors through all runs and detectors automatically (<a href="#83-automated-drift-tracking-engine">Section 8.3</a>).</li>
+<li>Each detector and run is marked <code>OK</code>, <code>INTERVENE</code> or <code>FAILED</code> (<a href="#84-status-interpretation-ok-intervene-and-failed">Section 8.4</a>).</li>
+<li>Fix the flagged ones in the intervention dialog (<a href="#85-the-interactive-intervention-dialog--live-floating-canvas-hud">Section 8.5</a>). Runs with too few counts can be refined by summing neighbouring runs in chunks and smoothing, without crossing gain jumps (<a href="#86-high-statistics-chunking--hardware-jump-aware-smoothing">Section 8.6</a>).</li>
+<li>Export the corrections (<a href="#87-export-formats-legacy-gasp-cal-vs-extended-multi-order-ucal">Section 8.7</a>).</li>
+</ol>
+<h3 id="82-sequence-preparation--anchor-peak-configuration">8.2 Sequence Preparation &amp; Anchor Peak Configuration</h3>
+<p>Before you start, the in-beam runs must already be sorted with a calibration from source runs, so that all detectors share one dispersion (<a href="#81-gain-drift-in-long-experiments-and-what-ar-does">Section 8.1</a>). AR only aligns them.</p>
+<ol>
+<li><strong>Open AR</strong>: press <strong><code>AR</code></strong> or click the <strong><code>Run-by-Run</code></strong> toolbar button. The legacy command <strong><code>CT</code></strong> opens the same dialog (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</li>
+<li><strong>Run files</strong> (panel <strong>1. Run Sequence &amp; Detector Configuration</strong>):<ul>
+<li>When AR opens, it looks for runs next to the spectrum on the canvas: every file in that folder with the same prefix and a numeric extension (<code>G0.0001</code>, <code>G0.0002</code>, …), sorted by run number. The top line shows how many runs were found and the first and last file.</li>
+<li><strong><code>Browse Runs...</code></strong>: select one file and AR finds its whole series in that folder, locally or on a remote host over SSH (remote runs are downloaded in the background). You can also select several files by hand.</li>
+<li>Only names of the form <code>PREFIX.NNNN</code> form a series; files such as <code>run0001.spe</code> are not grouped.</li>
+<li>Each run file holds one spectrum per detector, with 32-bit integer channels.</li>
+</ul>
+</li>
+<li><strong><code>Spectrum Channels</code></strong> (<code>65536</code> default, <code>16384</code>, <code>8192</code>, <code>4096</code>, <code>2048</code>) and <strong><code>Detector Range</code></strong> (<code>From</code> / <code>To</code>, <code>0</code>–<code>255</code>):<ul>
+<li>The number of detectors follows from the size of the first run file divided by (channels × 4 bytes), and the line under the settings shows the result, e.g. <code>524288 bytes = 16 detectors × 8192 channels</code>. The size alone cannot tell 16 × 8192 channels from 2 × 65536, so <strong>check this line</strong> and set <strong><code>Spectrum Channels</code></strong> to the real length. When the canvas spectrum belongs to the same run series, its channel length is selected automatically.</li>
+<li>Narrow <strong><code>From</code></strong> / <strong><code>To</code></strong> to process only some detectors.</li>
+</ul>
+</li>
+<li><strong><code>Nominal Dispersion</code></strong> $D$ (keV/ch, default <code>1.0</code>; quick buttons <code>1.0 keV/ch</code> and <code>0.5 keV/ch</code>): the dispersion the runs were sorted with. An anchor of energy $E$ is searched for near channel $E/D$, and AR aligns every run so that it lands at $E/D$. Changing $D$ rescales the anchors' channels, FWHM and search windows; it never changes the canvas spectrum's calibration.</li>
+<li><strong>Calibration model</strong>: <strong><code>Quadratic (a0 + a1*ch + a2*ch^2)</code></strong> (off by default: linear). A run needs at least 2 fitted anchors per detector for a linear correction, and 3 for a quadratic one.</li>
+<li><strong>Acceptance limits</strong> (results outside them are flagged; see <a href="#84-status-interpretation-ok-intervene-and-failed">Section 8.4</a>):<ul>
+<li><strong><code>Max Drift</code></strong> (default <code>20 ch</code>, range <code>2</code>–<code>100</code>): the largest allowed shift of an anchor from its expected channel.</li>
+<li><strong><code>Max χ²/ndf</code></strong> (default <code>5.0</code>): the largest allowed reduced $\chi^2$ of the fit. <strong>Set it for the statistics of your experiment.</strong> AR fits each anchor with a pure Gaussian on a straight-line background, while real HPGe peaks have low-energy tails and a background step. The more counts a peak has, the more clearly the data show these differences, so, counterintuitively, runs with <strong>better</strong> statistics give <strong>larger</strong> $\chi^2/\text{ndf}$. With a fixed limit, high-statistics runs may be flagged although their centroids are excellent. Look at the $\chi^2/\text{ndf}$ of a few good runs first, and set the limit above them.</li>
+</ul>
+</li>
+<li><strong>Anchor lines</strong> (panel <strong>2. In-Beam Anchor Lines</strong>):<ul>
+<li>Choose lines present in <strong>every</strong> run and detector, strong and well isolated (<a href="#81-gain-drift-in-long-experiments-and-what-ar-does">Section 8.1</a>). The defaults are 238.97, 511.00 and 1055.00 keV; replace them with lines of your experiment.</li>
+<li>Table columns: <strong><code>Physical Energy (keV)</code></strong>, <strong><code>Energy Error (keV)</code></strong> and <strong><code>Search Window (± ch)</code></strong> are edited directly; <strong><code>Initial Channel (ch)</code></strong>, <strong><code>Min Peak Counts</code></strong> and <strong><code>Expected FWHM (ch)</code></strong> are set by <strong><code>Grab Parameters</code></strong> (below), or start from defaults.</li>
+<li><strong><code>Add Line</code></strong> adds a row to edit, <strong><code>Remove Selected</code></strong> and <strong><code>Clear All</code></strong> delete rows.</li>
+<li><strong><code>Read from File...</code></strong>: one anchor per line, <code>energy [error]</code> in keV (error <code>0.05</code> keV when omitted); lines starting with <code>#</code>, <code>//</code>, <code>!</code>, <code>;</code> or <code>%</code> are comments.</li>
+<li>Selecting a row shows that anchor's region of the canvas spectrum in the zoom view.</li>
+</ul>
+</li>
+<li><strong><code>Grab Parameters from Reference Run / Detector...</code></strong> (recommended): choose a run with good statistics (or the canvas spectrum) and a typical detector. For each anchor, AR fits the peak near its current <strong><code>Initial Channel</code></strong> and fills in:<ul>
+<li><strong><code>Initial Channel</code></strong>: the fitted centroid;</li>
+<li><strong><code>Expected FWHM</code></strong>: the fitted width;</li>
+<li><strong><code>Search Window</code></strong>: <code>2.5</code> × FWHM by default (adjustable <code>1</code>–<code>10</code> ×, at least <code>5</code> ch);</li>
+<li><strong><code>Min Peak Counts</code></strong>: <code>5 %</code> of the fitted peak area by default (adjustable <code>0.5</code>–<code>100 %</code>, at least <code>5</code>).</li>
+<li>Anchors that cannot be fitted keep their values; a message says how many were updated.</li>
+</ul>
+</li>
+<li>Click <strong><code>▶ Start Run-by-Run Calibration</code></strong> (<a href="#83-automated-drift-tracking-engine">Section 8.3</a>).</li>
 </ol>
 <h3 id="83-automated-drift-tracking-engine">8.3 Automated Drift Tracking Engine</h3>
 <p>Click <strong>Run Calibration</strong>:
@@ -2637,7 +2691,7 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 <tr>
 <td style="text-align: left;"><strong><code>CT</code></strong></td>
 <td style="text-align: left;"><strong>Batch TrackFit (legacy)</strong></td>
-<td style="text-align: left;">Legacy Xtrackn command, replaced by <code>AR</code>: opens the Run-by-Run manager pre-filled from the active spectrum</td>
+<td style="text-align: left;">Legacy Xtrackn command, replaced by <code>AR</code>: opens the Run-by-Run manager (<a href="#82-sequence-preparation--anchor-peak-configuration">Section 8.2</a>)</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>AR</code></strong></td>
@@ -2768,7 +2822,7 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 1 1 1 3 -3.870000e-01 5.001310e-01 9.870000e-08 1000000000
 </code></pre>
 <h4 id="energy-calibration-file-cal-legacy-xtrackn--gsort-records">Energy Calibration File (<code>.cal</code>, legacy Xtrackn / gsort records)</h4>
-<p>The same format whether it holds one detector or many, as written by legacy Xtrackn <code>CT</code> (<code>CALnnn.DAT</code>) and read by gsort <code>RECAL</code>: one record per detector (and run), <code>run det ncoef A0 A1 [A2 A3]</code>, read list-directed. There are no comment lines: gsort stops reading at the first line it cannot parse. <strong><code>DT</code></strong> and <strong><code>DK</code></strong> write the run number from the spectrum's file name (<code>0</code> if it has none); the run-by-run export of <strong><code>AR</code></strong> (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>) writes the run number of each record, in the legacy fixed columns <code>(I5,I5,I3,F10.3,F10.6,ES14.6)</code>.</p>
+<p>The same format whether it holds one detector or many, as written by legacy Xtrackn <code>CT</code> (<code>CALnnn.DAT</code>) and read by gsort <code>RECAL</code>: one record per detector (and run), <code>run det ncoef A0 A1 [A2 A3]</code>, read list-directed. There are no comment lines: gsort stops reading at the first line it cannot parse. <strong><code>DT</code></strong> and <strong><code>DK</code></strong> write the run number from the spectrum's file name (<code>0</code> if it has none); the run-by-run export of <strong><code>AR</code></strong> (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>) writes the run number of each record, in the legacy fixed columns <code>(I5,I5,I3,F10.3,F10.6,ES14.6)</code>.</p>
 <pre><code class="language-text">    0    0  3 -4.52109000e-01  4.99812000e-01  1.04210000e-07
     0    5  3 -3.87000000e-01  5.00131000e-01  9.87000000e-08
 </code></pre>

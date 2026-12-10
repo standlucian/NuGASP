@@ -1318,38 +1318,13 @@ bool QMainCanvas::chooseATSource()
 //==============================================================================
 // Legacy Xtrackn CT (TRACKFIT) ran the DT fit over a list of spectra with a
 // whole-spectrum gain pre-fit, pausing on large gain jumps, and wrote CALnnn.DAT.
-// The Run-by-Run Calibration Manager (AR) implements the same pipeline, so CT
-// opens it, starting from the canvas spectrum's gain and the session's
-// reference lines when they are available.
+// The Run-by-Run Calibration Manager (AR) replaces it, so CT simply opens AR.
+// (No pre-fill: AR's anchors are lines in the in-beam data, not the calibration-
+// source lines of AK/DT/AT.)
 //==============================================================================
 void QMainCanvas::openCTCalibration()
 {
     RunByRunManager dlg(this, this);
-
-    TracknHistogram *hist = getActiveTracknHistogram();
-    const CalibSession &session = calibSession();
-    if (hist && hist->IsCalibrated() && hist->GetCalibA1() > 0.0) {
-        const double disp = hist->GetCalibA1();
-        std::vector<AnchorPeakDef> anchors;
-        if (session.hasLines()) {
-            const TAxis *ax = hist->GetXaxis();
-            for (const CalibSessionLine &l : session.lines) {
-                if (!l.enabled) continue;
-                AnchorPeakDef a;
-                a.physicalEnergy = l.energy;
-                a.energyError = (l.uncertainty > 0.0) ? l.uncertainty : 0.05;
-                a.initialChannel = hist->EnergyToChannel(l.energy);
-                a.searchWindowCh = 5.0 / disp;
-                a.minCounts = 20.0;
-                a.expectedFwhmCh = 3.5 / disp;
-                if (a.initialChannel > ax->GetXmin() && a.initialChannel < ax->GetXmax()) {
-                    anchors.push_back(a);
-                }
-            }
-            if (anchors.size() < 2) anchors.clear();
-        }
-        dlg.prefillFromCalibration(disp, anchors);
-    }
     CommandPrompt::logInfo("CT", "Batch TrackFit (legacy CT) is provided by the Run-by-Run Calibration Manager (AR).");
 
     dlg.exec();
