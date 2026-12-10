@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NuTrackN User Manual (Version 2.1.3)</title>
+  <title>NuTrackN User Manual (Version 2.1.4)</title>
   
   <!-- KaTeX for rendering formulas -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -342,7 +342,7 @@
           color: #64748b;
         }
         @bottom-right {
-          content: "NuTrackN User Manual (v2.1.3)";
+          content: "NuTrackN User Manual (v2.1.4)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -359,7 +359,7 @@
           color: #64748b;
         }
         @bottom-left {
-          content: "NuTrackN User Manual (v2.1.3)";
+          content: "NuTrackN User Manual (v2.1.4)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -513,7 +513,7 @@
   <div class="container">
     <div class="title-page">
 <h1>NuTrackN (NuGASP) Official User Manual</h1>
-<p><strong>Version 2.1.3</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
+<p><strong>Version 2.1.4</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
 <strong>Architecture</strong>: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine<br />
 <strong>Quick Help Shortcut</strong>: Press <strong><code>H</code></strong> or <strong><code>?</code></strong> (or <strong><code>F1</code></strong>) on the spectrum canvas at any time.</p>
 </div>
@@ -521,7 +521,7 @@
 <div class="inside-cover-page">
   <div class="colophon">
     <div class="colophon-title">NuTrackN Official User Manual</div>
-    <div class="colophon-meta">Release Version 2.1.3 (2026 Edition)</div>
+    <div class="colophon-meta">Release Version 2.1.4 (2026 Edition)</div>
 
     <div class="colophon-block">
       <strong>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</strong><br>
@@ -542,7 +542,7 @@
 
     <div class="colophon-block">
       <strong>Standard Academic Citation:</strong><br>
-      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.3, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
+      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.4, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
     </div>
 
     <div class="colophon-notice">
@@ -619,7 +619,7 @@
 <li><a href="#75-automated-standard-radioisotope-calibration-ak">7.5 Automated Standard Radioisotope Calibration (<code>AK</code>)</a></li>
 <li><a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">7.6 Refining a Calibration with AutoTrace / TrackFit (<code>DT</code>)</a></li>
 <li><a href="#77-unattended-recalibration-at--batch-trackfit-ct">7.7 Unattended Recalibration (<code>AT</code>) &amp; Batch TrackFit (<code>CT</code>)</a></li>
-<li><a href="#78-detector-full-energy-peak-efficiency-calibration-de">7.8 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</a></li>
+<li><a href="#78-efficiency-correction-of-peak-areas-de">7.8 Efficiency Correction of Peak Areas (<code>DE</code>)</a></li>
 </ul>
 </li>
 <li><a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">8. In-Beam Run-by-Run Drift Alignment (Flagship Workflow)</a><ul>
@@ -863,13 +863,13 @@ NuTrackN keyboard commands are executed directly on the interactive spectrum can
 <p>If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:</p>
 <blockquote>
 <p><strong>Text Citation:</strong><br />
-L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.3, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
+L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.4, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
 </blockquote>
 <pre><code class="language-bibtex">@misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.3},
+  version      = {2.1.4},
   institution  = {Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -1363,7 +1363,7 @@ Because raw binary and ASCII spectrum files do not contain format headers, the <
 </ul>
 </li>
 <li><strong>Table Format &amp; Smart Headers</strong>:<ul>
-<li>Every peak integration (<strong><code>CI</code></strong>, <strong><code>CJ</code></strong>, <strong><code>AJ</code></strong>, <strong><code>Int</code></strong>) or Gaussian fit (<strong><code>CG</code></strong>, <strong><code>CV</code></strong>, <strong><code>AG</code></strong>) appends a row with six Xtrackn-compatible columns: <strong><code>Centroid</code></strong>, <strong><code>FWHM</code></strong>, <strong><code>Gross</code></strong>, <strong><code>Net</code></strong>, <strong><code>Bkg</code></strong>, and <strong><code>Error</code></strong> (Net Area uncertainty).</li>
+<li>Every peak integration (<strong><code>CI</code></strong>, <strong><code>CJ</code></strong>, <strong><code>AJ</code></strong>, <strong><code>Int</code></strong>) or Gaussian fit (<strong><code>CG</code></strong>, <strong><code>CV</code></strong>, <strong><code>AG</code></strong>) appends a row with six Xtrackn-compatible columns: <strong><code>Centroid</code></strong>, <strong><code>FWHM</code></strong>, <strong><code>Gross</code></strong>, <strong><code>Net</code></strong>, <strong><code>Bkg</code></strong>, and <strong><code>Error</code></strong> (Net Area uncertainty). With an efficiency correction in force (<strong><code>DE</code></strong>, <a href="#78-efficiency-correction-of-peak-areas-de">Section 7.8</a>) on a calibrated spectrum, two more columns follow: <strong><code>Net/Eff</code></strong> and <strong><code>Error/Eff</code></strong>.</li>
 <li>Section headers (<code>Integration Results [&lt;spectrum&gt; | ch/keV]:</code> or <code>Gauss Fit Results [&lt;spectrum&gt; | ch/keV]:</code>) are automatically inserted whenever you switch between integration and fitting, load/step to a different spectrum, or toggle energy calibration.</li>
 <li>When tweaking markers in <code>IntegralDialog</code>, NuTrackN logs the initial calculation and—if you adjust any marker spinboxes—logs the final calculation once when the dialog closes, avoiding intermediate spinbox spam.</li>
 </ul>
@@ -1747,6 +1747,15 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <li>Click <strong><code>Browse...</code></strong> to load either a <strong>GASP multi-detector <code>.mcal</code> file</strong> (supporting per-detector piecewise polynomial segments) or a <strong>simple <code>.cal</code> / <code>.dat</code> / <code>.txt</code> coefficient table</strong>.</li>
 <li>Inspect the parsed detector list and per-segment polynomial coefficients (<code>Segment</code>, <code>Channel Limit</code>, <code>Order</code>, <code>A0</code>–<code>A3</code>), then apply the selected detector's calibration to the active pad—or match and apply across all pads in a multi-pad grid.</li>
 <li>Use <strong><code>Save...</code></strong> at any time to export the current calibration back to <code>.mcal</code> or <code>.cal</code>.</li>
+<li><strong>Saving into an existing file</strong> (here, in <strong><code>DT</code></strong>, and wherever else <strong><code>Save...</code></strong> writes a calibration file) asks what to do. The same choices apply to remote files over SSH (NuTrackN downloads the file first and uploads the result):<ul>
+<li><strong><code>Overwrite</code></strong>: replace the whole file with the calibration being saved.</li>
+<li><strong><code>Merge</code></strong> (default): replace only the entries of the detector(s) being saved, matched by detector ID (the spectrum index) and run number, keep every other entry, and add the saved ones if missing. A <code>.mcal</code> file stays <code>.mcal</code>; anything else is rewritten as Xtrackn <code>.cal</code> records, so comment lines are lost and files in the older NuTrackN formats are converted.</li>
+<li><strong><code>Append</code></strong>: add the new records at the end and leave the existing ones untouched. When a detector is listed more than once, NuTrackN uses its <strong>last</strong> entry (as gsort does with <code>NORUN</code>), and the loader reports how many earlier entries were superseded. Append is refused for files in the older NuTrackN formats; use <strong><code>Merge</code></strong> to convert them.</li>
+<li><strong><code>Cancel</code></strong>: write nothing.</li>
+</ul>
+</li>
+<li><strong>Merge</strong> and <strong>Append</strong> refuse a file NuTrackN cannot read as a calibration file; choose <strong><code>Overwrite</code></strong> or another file name. The result is logged in the console, e.g. <code>Calibration file …: merged detector 5 (1 replaced, 0 added); the file now holds 24 entries.</code></li>
+<li><strong><code>.cal</code> files are always legacy Xtrackn / gsort records</strong> — one <code>run det ncoef A0 A1 [A2 A3]</code> line per detector, for one detector or a hundred, with no comment lines (gsort's <code>RECAL</code> stops reading at the first line it cannot parse). Spectra saved from <strong><code>DT</code></strong> or <strong><code>DK</code></strong> get run number <code>0</code>. Piecewise (multi-segment) calibrations cannot be written as <code>.cal</code>; save them as <code>.mcal</code>. See <a href="#152-file-format-specifications">Section 15.2</a>.</li>
 </ul>
 </li>
 <li><strong>Manual Entry (<code>Manual Polynomial</code> Tab)</strong>:<ul>
@@ -1814,14 +1823,15 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <p><strong><code>AK</code> finds, <code>DT</code> refines:</strong> <code>AK</code> needs no starting calibration but takes peak positions directly from the <code>TSpectrum</code> search and fits only a straight line. For the most accurate calibration, use <strong><code>Refine in DT...</code></strong>: DT opens with AK's gain, offset and source already set, and runs Auto-Trace immediately. Once AK or DT has been set up, <strong><code>AT</code></strong> repeats both steps on any spectrum without dialogs (<a href="#77-unattended-recalibration-at--batch-trackfit-ct">Section 7.7</a>).</p>
 </div>
 <h3 id="76-refining-a-calibration-with-autotrace--trackfit-dt">7.6 Refining a Calibration with AutoTrace / TrackFit (<code>DT</code>)</h3>
-<p>Press <strong><code>DT</code></strong> (or click the <strong><code>DT</code></strong> toolbar button) to open the <strong>AutoTrace / TrackFit Calibration Manager</strong>, or arrive here from <strong><code>AK</code></strong> via <strong><code>Refine in DT...</code></strong>. DT starts from an approximate calibration, predicts where each reference line should appear, locates and fits every peak it finds, refits them together in one coupled fit (as legacy Xtrackn <code>DT</code> did), and solves a polynomial calibration over the fitted centroids.</p>
+<p>Press <strong><code>DT</code></strong> (or click the <strong><code>DT</code></strong> toolbar button) to open the <strong>AutoTrace / TrackFit Calibration Manager</strong>, or arrive here from <strong><code>AK</code></strong> via <strong><code>Refine in DT...</code></strong>. DT does <strong>not</strong> find a calibration from scratch: it refines one. It needs an approximate calibration that already puts every reference line within the search window of its true channel, and that calibration must be built first with another function: <strong><code>AK</code></strong> (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>), <strong><code>K</code></strong> or <strong><code>Cal2P</code></strong> (<a href="#73-fast-2-point--linear-calibration-routines-k--cal2p">Section 7.3</a>), <strong><code>DK</code></strong> (<a href="#74-full-polynomial-calibration-dialog-dk">Section 7.4</a>), or a loaded calibration file. The <strong><code>Seed from AK</code></strong> button (step 2) runs AK from inside the dialog. From that starting point DT predicts where each reference line should appear, locates and fits every peak it finds, refits them together in one coupled fit (as legacy Xtrackn <code>DT</code> did), and solves a polynomial calibration over the fitted centroids.</p>
 <div class="alert alert-note"><div class="alert-title">NOTE</div>
-<p>Unlike <strong><code>AK</code></strong>, DT does not search the whole spectrum: each peak must lie within the <strong><code>Window (±ch)</code></strong> of its predicted channel. If the active spectrum is uncalibrated, start with <strong><code>AK</code></strong> (or <strong><code>K</code></strong> / <strong><code>Cal2P</code></strong>) and refine from there.</p>
+<p>Unlike <strong><code>AK</code></strong>, DT does not search the whole spectrum: each peak must lie within the <strong><code>Window (±ch)</code></strong> of its predicted channel. On an uncalibrated spectrum DT falls back to <code>0.5 keV/ch</code> and <code>0 keV</code>, which is almost never close enough: the trace then matches nothing or, worse, the wrong peaks. Calibrate approximately first (<strong><code>Seed from AK</code></strong>, <strong><code>AK</code></strong>, <strong><code>Cal2P</code></strong>, <strong><code>DK</code></strong> or <strong><code>K</code></strong>), then refine with DT.</p>
 </div>
 <ol>
 <li><strong>Choose the reference lines (<code>Source</code>)</strong>: Select a source from the same NNDC catalog used by <strong><code>AK</code></strong> (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>), plus single-line $^{137}\text{Cs}$ (<code>661.657 keV</code>). Strong, well-isolated lines are checked in the <strong><code>Use</code></strong> column by default; weaker or blended lines are listed unchecked so you can opt in. <strong><code>+ Add Line...</code></strong> adds any energy and <strong><code>- Remove Selected</code></strong> deletes a row (both switch the source to <strong><code>Custom / User-Defined...</code></strong>).</li>
 <li><strong>Set the starting point</strong>:<ul>
 <li><strong><code>Initial Gain</code></strong> (keV/ch) and <strong><code>Offset</code></strong> (keV) are pre-filled from the active spectrum's calibration ($A_1$, $A_0$), or <code>0.5 keV/ch</code> and <code>0</code> when uncalibrated (or AK's result when coming from <strong><code>AK</code></strong>). While you leave them untouched on a calibrated spectrum, channels are predicted by inverting the spectrum's <strong>full</strong> calibration, so quadratic terms are honoured; editing either value switches to the straight line $ch = (E - \text{Offset}) / \text{Gain}$.</li>
+<li><strong><code>Seed from AK</code></strong>: finds the gain and offset by <strong><code>AK</code></strong> pattern matching (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>), so DT works on an uncalibrated spectrum without leaving the dialog. It matches <strong>every</strong> line in the list, checked or not (more lines make the pattern more distinctive), using the peak-search and slope settings last used in AK (defaults if AK has not been run). An unambiguous match is used at once; an ambiguous or 2-line match is shown with the reason and used only if you confirm. The seed is then set, logged in the console (<code>[DT] Seeded from AK ...</code>), and <strong>Auto-Trace</strong> runs. If AK finds no match, the seed is left unchanged: open <strong><code>AK</code></strong> to tune its search.</li>
 <li><strong><code>Window (±ch)</code></strong> (<code>5</code>–<code>200</code>, default <code>25</code>): how far from the predicted channel each peak is searched for.</li>
 <li><strong><code>Fit Width</code></strong> (<code>1.2</code>–<code>6.0</code>, default <code>2.5</code>): scales the Gaussian fit window around each peak: half-width $\max(6,\ 1.5 \times \text{Fit Width} \times \sigma)$ channels, with $\sigma$ estimated from the peak's measured half-maximum width (about $\max(6,\ 3.75 \times \text{Fit Width})$ for a typical 6 ch FWHM). The window therefore follows the peak width on finely or coarsely binned spectra.</li>
 <li><strong><code>Fit Engine</code></strong>: <strong><code>Coupled (Xtrackn boundfit)</code></strong> (default) or <strong><code>Independent peaks</code></strong> — see step 3.</li>
@@ -1841,33 +1851,65 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 </ul>
 </li>
 <li><strong>Review the calibration</strong>: Select <strong>Polynomial Order</strong> 1–3 (default quadratic). With too few matched peaks the order is lowered to $N-2$, so one point stays spare and the RMS residual still checks the calibration (linear is the floor; with 2 peaks it is an exact line). A note under the equation says when this happened. Tick <strong><code>Allow exact fit</code></strong> to lower only to $N-1$ instead, e.g. a quadratic through 3 points: the curve then passes through every point, the RMS is <code>0</code> and checks nothing, and the note says so. AT always uses the $N-2$ rule. The weighted least-squares polynomial $E(ch) = \sum_k A_k\,ch^k$ over the checked, matched centroids is shown with its RMS residual and the engine used. Each point is weighted by $1/(\sigma_{ch}^2 (dE/dch)^2 + \sigma_E^2)$, with the centroid error $\sigma_{ch}$ floored at <code>0.02</code> ch and $\sigma_E$ the catalog energy uncertainty (<code>0</code> for custom lines). It is shown together with a linear resolution relation $\text{FWHM}(E) = a + b\,E$ fitted to the peak widths.</li>
-<li><strong>Apply or save</strong>: <strong><code>✓ Apply to Active Spectrum</code></strong>, <strong><code>Apply to All Open Spectra</code></strong> (every pad in the grid), or <strong><code>Save...</code></strong> to a <code>.cal</code> / <code>.mcal</code> file (local or remote).</li>
+<li><strong>Apply or save</strong>: <strong><code>✓ Apply to Active Spectrum</code></strong>, <strong><code>Apply to All Open Spectra</code></strong> (every pad in the grid), or <strong><code>Save...</code></strong> to a <code>.cal</code> / <code>.mcal</code> file (local or remote). The file holds the active spectrum's index as its detector ID; for an existing file you choose <strong><code>Overwrite</code></strong>, <strong><code>Merge</code></strong> or <strong><code>Append</code></strong> (<a href="#72-loading-from-file--manual-coefficient-entry-dk">Section 7.2</a>).</li>
 </ol>
 <h3 id="77-unattended-recalibration-at--batch-trackfit-ct">7.7 Unattended Recalibration (<code>AT</code>) &amp; Batch TrackFit (<code>CT</code>)</h3>
-<p><strong><code>AT</code> — AK + DT with no dialogs.</strong> Press <strong><code>AT</code></strong> (or <strong>Ctrl + Click</strong> the <strong><code>DT</code></strong> toolbar button) to recalibrate the active spectrum in one step, as legacy Xtrackn <code>AT</code> did:</p>
+<p><strong><code>AT</code> — AK + DT with no dialogs once a source is set.</strong> Press <strong><code>AT</code></strong> (or <strong>Ctrl + Click</strong> the <strong><code>DT</code></strong> toolbar button) to recalibrate the active spectrum in one step, as legacy Xtrackn <code>AT</code> did:</p>
 <ol>
-<li><strong>AK step</strong>: peak search and pattern matching (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>) with every line of the current reference list. The match must be <strong>unambiguous</strong>; otherwise <code>AT</code> stops. A two-line source cannot be cross-checked, so <code>AT</code> proceeds but adds a warning to its console line.</li>
-<li><strong>DT step</strong>: Auto-Trace, coupled refit and polynomial fit (<a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">Section 7.6</a>) seeded with the AK result, using the checked lines.</li>
+<li><strong>Source</strong>: <code>AT</code> uses the calibration source set beforehand in this session with <strong><code>AK</code></strong> (clicking <strong><code>Search &amp; Match Peaks</code></strong>) or <strong><code>DT</code></strong> (running <strong><code>▶ Auto-Trace &amp; Fit</code></strong>, directly or through <strong><code>Seed from AK</code></strong>; later <strong><code>Use</code></strong> toggles and <strong>Polynomial Order</strong> changes are picked up too). If no source has been set that way, <code>AT</code> asks for one:<ul>
+<li>The box pre-selects the source <code>AT</code> used last time and lists the lines the DT step will fit.</li>
+<li><strong><code>Use and Run AT</code></strong> takes that catalog source with its strong lines checked and the default AK / DT settings, and continues.</li>
+<li><strong><code>Set Up in AK...</code></strong> / <strong><code>Set Up in DT...</code></strong> open those dialogs instead (for manual energies, an energy file or tuned settings); press <code>AT</code> again afterwards. <strong><code>Cancel</code></strong> stops.</li>
+<li>Single-line sources cannot be chosen.</li>
+<li>The source is kept until you set another one, but never across restarts: each new session asks again (only the pre-selection is remembered). In a macro or cycle <code>AT</code> never asks: without a source it stops and says so in the console.</li>
+</ul>
+</li>
+<li><strong>AK step</strong>: peak search and pattern matching (<a href="#75-automated-standard-radioisotope-calibration-ak">Section 7.5</a>) with every line of the current reference list.<ul>
+<li>With <strong>3 or more lines</strong>, the match must be <strong>unambiguous</strong>; otherwise <code>AT</code> stops. This works on an uncalibrated spectrum.</li>
+<li>With <strong>2 lines</strong> (e.g. $^{60}\text{Co}$), any two peaks fit a straight line, so the match proves nothing by itself. <code>AT</code> then works only as <strong>drift tracking</strong>: the spectrum must already be calibrated, and AK must place both lines within the DT <strong><code>Window (±ch)</code></strong> of where the current calibration puts them. Otherwise <code>AT</code> stops. When accepted, the console line carries a note saying the result was checked only against the previous calibration.</li>
+<li>A <strong>single line</strong> (e.g. $^{137}\text{Cs}$) is refused.</li>
+</ul>
+</li>
+<li><strong>DT step</strong>: Auto-Trace, coupled refit and polynomial fit (<a href="#76-refining-a-calibration-with-autotrace--trackfit-dt">Section 7.6</a>) seeded with the AK result, using the checked lines. The polynomial order follows the $N-2$ rule (one spare point), never <strong><code>Allow exact fit</code></strong>.</li>
+<li><strong>Quality check</strong>: the result is applied only if<ul>
+<li>at least 3 lines were fitted whenever 3 or more were checked, and</li>
+<li>every fitted line lies within <strong>half its FWHM</strong> of its reference energy (a larger residual means a wrong peak was taken). Correct calibrations sit far inside this limit: about 0.02 FWHM on the test spectra.</li>
+</ul>
+</li>
 <li>The calibration is applied to the active spectrum and summarised on one console line: spectrum index, lines used / requested, polynomial order, RMS residual, engine, and coefficients.</li>
 </ol>
-<p><code>AT</code> reuses the <strong>reference list and settings of whichever of <code>AK</code> or <code>DT</code> you ran last</strong> in this session (source, checked lines, slope/offset limits, peak sigma and threshold, window, fit width, polynomial order, fit engine) — run one of them once to choose them. If either step fails, <code>AT</code> prints why and <strong>leaves the calibration unchanged</strong>.</p>
-<p>Because it needs no input, <code>AT</code> also works as a macro token (<a href="#102-supported-automation-tokens--command-strings">Section 10.2</a>). For example, a macro <code>AT; *1</code> run as a cycle recalibrates one detector after another.</p>
-<p><strong><code>CT</code> — batch TrackFit over runs.</strong> Legacy Xtrackn <code>CT</code> ran the DT fit over a list of spectra, pre-aligning each to the previous one with a whole-spectrum gain fit, pausing on large gain jumps, and writing one calibration line per run (<code>CALnnn.DAT</code>). The <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> implements that pipeline (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>), so pressing <strong><code>CT</code></strong> opens AR. When the active spectrum is calibrated, AR starts with its gain as the <strong>Nominal Dispersion</strong> and, if <code>AK</code> or <code>DT</code> has been run, the checked reference lines as anchor peaks (at their predicted channels). Opening AR this way does not change the spectrum's calibration.</p>
-<h3 id="78-detector-full-energy-peak-efficiency-calibration-de">7.8 Detector Full-Energy Peak Efficiency Calibration (<code>DE</code>)</h3>
-<p>The absolute full-energy peak efficiency at energy $E_γ$ is determined from standard calibrated radioactive sources:
-$$\epsilon(E_γ) = \frac{N_{net}(E_γ)}{A_{act} \cdot I_γ \cdot t_{live}}$$
-where:
-- $N_{net}$: Measured net peak counts.
-- $A_{act}$: Source activity at the measurement epoch, corrected for radioactive decay:
-  $$A_{act}(t) = A_0 \cdot \exp\left( -\frac{\ln 2 \cdot \Delta t}{T_{1/2}} \right)$$
-- $I_γ$: Absolute emission probability per decay.
-- $t_{live}$: Measurement live time (seconds).</p>
-<p>Press <strong><code>DE</code></strong> to open the <strong>Efficiency Calibration Dialog</strong>:
-- Select the fitting model:
-  1. <strong>Log-Log Polynomial</strong>:
-     $$\ln \epsilon = \sum_{k=0}^n c_k (\ln E)^k$$
-  2. <strong>Dual-Regime Power Law</strong>: Combining low-energy absorption and high-energy pair production regimes.
-- Click <strong>Apply</strong> to bind the efficiency calibration to the active session. Unknown sample activities are then calculated automatically from measured peak areas.</p>
+<p>The settings <code>AT</code> reuses come from whichever of <code>AK</code> or <code>DT</code> set the source last: source and checked lines, AK's slope/offset limits and peak sigma/threshold (as last used in AK, or the defaults), and DT's window, fit width, polynomial order and fit engine. If any step or check fails, <code>AT</code> prints why and <strong>leaves the calibration unchanged</strong>.</p>
+<p>Once a source is set, <code>AT</code> needs no input, so it also works as a macro token (<a href="#102-supported-automation-tokens--command-strings">Section 10.2</a>). For example, a macro <code>AT; *1</code> run as a cycle recalibrates one detector after another.</p>
+<p><strong><code>CT</code> — legacy batch TrackFit, replaced by <code>AR</code>.</strong> <code>CT</code> is a legacy Xtrackn command: it ran the DT fit over a list of spectra, pre-aligning each to the previous one with a whole-spectrum gain fit, pausing on large gain jumps, and writing one calibration record per run (<code>CALnnn.DAT</code>). NuTrackN has no separate <code>CT</code> implementation: the <strong>Run-by-Run Calibration Manager (<code>AR</code>)</strong> (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>) <strong>completely replaces it</strong>, covering the same pipeline with coupled fits, drift diagnostics and Xtrackn-compatible <code>.cal</code> export. <strong><code>CT</code></strong> is kept only as a shortcut for users used to Xtrackn: pressing it opens AR.</p>
+<h3 id="78-efficiency-correction-of-peak-areas-de">7.8 Efficiency Correction of Peak Areas (<code>DE</code>)</h3>
+<p><strong><code>DE</code></strong> defines a full-energy-peak efficiency $\epsilon(E)$ by which reported peak areas are corrected, as legacy Xtrackn <code>DE</code> did. It does <strong>not</strong> fit an efficiency curve: the curve (or efficiency spectrum) comes from your own efficiency calibration. Once set, every peak area is also reported divided by the efficiency at the peak's energy:
+$$A_{\text{corr}} = \frac{A}{\epsilon(E)}, \qquad \sigma_{A,\text{corr}} = \frac{\sigma_A}{\epsilon(E)}$$
+The error carries only the area's statistical error; the efficiency's own uncertainty is not included.</p>
+<p>Press <strong><code>DE</code></strong> to open the <strong>Detector Efficiency Correction</strong> dialog and choose the <strong>Efficiency Correction Mode</strong>:</p>
+<ul>
+<li><strong><code>None (No Correction)</code></strong>: areas are reported as measured (default).</li>
+<li><strong><code>Polynomial: ln(Eff) = f(ln E)</code></strong>:<ul>
+<li>$\ln \epsilon = \sum_{i=0}^{5} A_i\,(\ln E)^i$, with $E$ in keV. Enter $A_0$–$A_5$ at full precision (scientific notation such as <code>-1.2345e-05</code> is accepted); unused high orders stay <code>0</code>.</li>
+<li><strong><code>Load from .eff...</code></strong> reads coefficients from a text file: numbers separated by spaces, commas or new lines, $A_0$ first, lines starting with <code>#</code> or <code>!</code> ignored. Missing high-order terms are set to <code>0</code>; a file with no numbers, or more than six, is refused and the current coefficients are kept. <strong><code>Save to .eff...</code></strong> writes one coefficient per line.</li>
+</ul>
+</li>
+<li><strong><code>Efficiency Spectrum File</code></strong>:<ul>
+<li>A spectrum holding the efficiency for each keV (1 keV/ch: channel $k$ holds $\epsilon$ at $k$ keV), in any format NuTrackN reads. The peak energy is rounded to the nearest keV.</li>
+<li>The file is loaded and checked when you browse to it or finish typing its path; the status line shows how many channels were read. Negative values, or a file with no positive value, are refused. Channels holding <code>0</code> mean "no efficiency at that energy".</li>
+</ul>
+</li>
+<li><strong><code>Efficiency Scaling Factor</code></strong> multiplies the efficiency (e.g. to turn a relative efficiency curve into an absolute one).</li>
+<li><strong><code>Test Energy (keV)</code></strong> shows the efficiency at any energy, in both modes.</li>
+<li><strong><code>Apply</code></strong> / <strong><code>OK</code></strong> put the correction in force (and log it in the console); <strong><code>Cancel</code></strong> keeps the previous one. The correction stays in force for the whole session, for every spectrum, until changed.</li>
+</ul>
+<p>Where the corrected areas appear (calibrated spectra only, since the efficiency is evaluated at the peak <strong>energy</strong>; on an uncalibrated spectrum the correction is skipped):</p>
+<ul>
+<li><strong>Integration</strong> (<code>CI</code>, <code>CJ</code>, <code>AJ</code>) and <strong>Gaussian fit</strong> (<code>CG</code>, <code>CV</code>, <code>AG</code>) console tables gain an <strong><code>Area/Eff</code></strong> column next to the raw <code>Area</code>.</li>
+<li>The <strong>Integral</strong> dialog shows a <strong><code>Net Area / Eff</code></strong> row, with the efficiency and energy used.</li>
+<li><strong>Calculation logfiles</strong> (<a href="#38-calculation-logfiles-df--zf--rec-button">Section 3.8</a>) gain <strong><code>Net/Eff</code></strong> and <strong><code>Error/Eff</code></strong> columns; the section header is marked <code>Eff-corrected</code>.</li>
+<li>Where no efficiency is available at a peak's energy (outside the efficiency spectrum, or a <code>0</code> channel), the corrected column shows <code>-</code>.</li>
+</ul>
+<p>Raw areas are always reported unchanged, so turning <code>DE</code> on never hides measured counts.</p>
 <hr />
 </section>
 
@@ -2561,8 +2603,8 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>CT</code></strong></td>
-<td style="text-align: left;"><strong>Batch TrackFit</strong></td>
-<td style="text-align: left;">Opens the Run-by-Run manager (<code>AR</code>) pre-filled from the active spectrum</td>
+<td style="text-align: left;"><strong>Batch TrackFit (legacy)</strong></td>
+<td style="text-align: left;">Legacy Xtrackn command, replaced by <code>AR</code>: opens the Run-by-Run manager pre-filled from the active spectrum</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>AR</code></strong></td>
@@ -2572,7 +2614,7 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 <tr>
 <td style="text-align: left;"><strong><code>DE</code></strong></td>
 <td style="text-align: left;"><strong>Define Efficiency</strong></td>
-<td style="text-align: left;">Open detector full-energy peak efficiency dialog</td>
+<td style="text-align: left;">Set the efficiency correction of reported peak areas (polynomial or efficiency spectrum)</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong><code>CP</code></strong></td>
@@ -2685,21 +2727,22 @@ If you encounter an unexpected file-format failure or SSH authentication error d
 </table>
 <hr />
 <h3 id="152-file-format-specifications">15.2 File Format Specifications</h3>
-<h4 id="calibration-file-mcal">Calibration File (<code>.mcal</code>)</h4>
-<pre><code class="language-text">! NuTrackN Energy Calibration File
-CALIB_ORDER 2
-A0  -0.452109
-A1   0.499812
-A2   1.0421e-07
-FWHM_A0 1.2501
-FWHM_A1 0.00184
+<h4 id="energy-calibration-file-mcal-gaspware-multi-detector">Energy Calibration File (<code>.mcal</code>, GASPware multi-detector)</h4>
+<p>One line per detector: group, detector ID, number of segments, then for each segment the number of coefficients, the coefficients $A_0, A_1, \ldots$ and the segment's upper channel limit. Lines starting with <code>!</code>, <code>#</code> or <code>//</code> are comments.</p>
+<pre><code class="language-text">! GASPware Multi-detector Calibration File
+! Format: group detId numSegments [order a0 a1 a2 a3 chMax]...
+1 0 1 3 -4.521090e-01 4.998120e-01 1.042100e-07 1000000000
+1 1 1 3 -3.870000e-01 5.001310e-01 9.870000e-08 1000000000
 </code></pre>
-<h4 id="run-by-run-legacy-calibration-file-cal">Run-by-Run Legacy Calibration File (<code>.cal</code>)</h4>
-<pre><code class="language-text">! GASPware Run-by-Run Drift Alignment
-! Run    Det    a0 (keV)       a1 (keV/ch)
-1        1      -0.512400      0.499821
-2        1      -0.511850      0.499834
+<h4 id="energy-calibration-file-cal-legacy-xtrackn--gsort-records">Energy Calibration File (<code>.cal</code>, legacy Xtrackn / gsort records)</h4>
+<p>The same format whether it holds one detector or many, as written by legacy Xtrackn <code>CT</code> (<code>CALnnn.DAT</code>) and read by gsort <code>RECAL</code>: one record per detector (and run), <code>run det ncoef A0 A1 [A2 A3]</code>, read list-directed. There are no comment lines: gsort stops reading at the first line it cannot parse. <strong><code>DT</code></strong> and <strong><code>DK</code></strong> write run <code>0</code>; the run-by-run export of <strong><code>AR</code></strong> (<a href="#8-in-beam-run-by-run-drift-alignment-flagship-workflow">Section 8</a>) writes the run number of each record, in the legacy fixed columns <code>(I5,I5,I3,F10.3,F10.6,ES14.6)</code>.</p>
+<pre><code class="language-text">    0    0  3 -4.52109000e-01  4.99812000e-01  1.04210000e-07
+    0    5  3 -3.87000000e-01  5.00131000e-01  9.87000000e-08
 </code></pre>
+<pre><code class="language-text">    1    1  2    -0.512  0.499821
+    2    1  2    -0.512  0.499834
+</code></pre>
+<p>If a detector appears more than once for the same run (e.g. after an <strong>Append</strong> save), its last entry is used. NuTrackN also still reads its older <code>.cal</code> layouts (a bare <code>A0 A1 [A2 A3]</code> line, or <code>detId A0 A1 …</code> lines); a <strong>Merge</strong> save converts them to records.</p>
 <h4 id="run-by-run-extended-uncertainty-calibration-file-ucal">Run-by-Run Extended Uncertainty Calibration File (<code>.ucal</code>)</h4>
 <pre><code class="language-text"># NuTrackN Extended Uncertainty Calibration File (.ucal)
 # Format: Run Det NCoeff a0 a1 a2 sigma_a0 sigma_a1 sigma_a2 cov_a0_a1 s_res(keV) chi2/ndf Status

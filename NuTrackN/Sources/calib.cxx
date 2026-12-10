@@ -40,6 +40,7 @@
 #include <QLocale>
 #include <QFileInfo>
 #include "NuFileDialog.h"
+#include "RemoteClient.h"
 
 //==============================================================================
 // Persistent energy memory retained across calibration dialog sessions
@@ -100,9 +101,34 @@ static QString formatCalEnergy(double en)
 static QString s_lastCalibrationFilePath;
 static std::vector<CalibDetector> s_cachedDetectors;
 
+// A detector listed more than once (e.g. after an Append save) keeps only its last
+// entry, at the position of its first one. Returns how many entries were superseded.
+static int dropSupersededEntries(std::vector<CalibDetector> &dets)
+{
+    std::vector<CalibDetector> out;
+    for (const auto &d : dets) {
+        auto it = std::find_if(out.begin(), out.end(), [&](const CalibDetector &o) {
+            return o.group == d.group && o.run == d.run && o.detectorId == d.detectorId;
+        });
+        if (it != out.end()) *it = d;
+        else out.push_back(d);
+    }
+    const int dropped = static_cast<int>(dets.size() - out.size());
+    dets.swap(out);
+    return dropped;
+}
+
+static QString supersededNote(int dropped)
+{
+    return dropped > 0 ? QString("; %1 earlier duplicate entr%2 superseded by later ones")
+                             .arg(dropped).arg(dropped == 1 ? "y" : "ies")
+                       : QString();
+}
+
 //==============================================================================
 // ParseCalibrationFile
 //==============================================================================
+// A detector listed more than once keeps its last entry (see dropSupersededEntries).
 // Parses energy calibration files in:
 //   1. GASP multi-detector .mcal format (group, detId, nSeg, [order, c0..c_ord-1, chMax]...)
 //   2. Multi-detector table format (detId, a0, a1, [a2], [a3]...)
@@ -136,6 +162,44 @@ bool ParseCalibrationFile(const QString &filePath,
     if (lines.empty()) {
         outFormatInfo = "File contains no valid calibration data.";
         return false;
+    }
+
+    // Format 0: legacy Xtrackn / gsort .cal records "run det ncoef a0 .. a(ncoef-1)"
+    // (CT's CALnnn.DAT, gsort RECAL). Each line must hold exactly 3 + ncoef numbers,
+    // which no .mcal or older NuTrackN line does.
+    {
+        std::vector<CalibDetector> recs;
+        bool isXtrackn = true;
+        auto isInt = [](double v) { return std::abs(v - std::round(v)) < 1e-9; };
+        for (const auto &ln : lines) {
+            std::istringstream iss(ln);
+            std::vector<double> t;
+            double v;
+            while (iss >> v) t.push_back(v);
+            if (!iss.eof() || t.size() < 4 || !isInt(t[0]) || !isInt(t[1]) || !isInt(t[2]) ||
+                t[0] < 0 || t[1] < 0 || t[2] < 1 || t[2] > 10 ||
+                t.size() != 3 + static_cast<size_t>(t[2])) {
+                isXtrackn = false;
+                break;
+            }
+            CalibDetector det;
+            det.group = 1;
+            det.run = static_cast<int>(t[0]);
+            det.detectorId = static_cast<int>(t[1]);
+            det.numSegments = 1;
+            CalibSegment seg;
+            seg.maxChannel = 1e9;
+            seg.coeffs.assign(t.begin() + 3, t.end());
+            det.segments.push_back(seg);
+            recs.push_back(det);
+        }
+        if (isXtrackn && !recs.empty()) {
+            const int dropped = dropSupersededEntries(recs);
+            outDetectors = recs;
+            outFormatInfo = QString("Xtrackn calibration records (%1 entr%2%3)")
+                                .arg(recs.size()).arg(recs.size() == 1 ? "y" : "ies").arg(supersededNote(dropped));
+            return true;
+        }
     }
 
     // Format 1: GASP multi-detector piecewise polynomial format
@@ -182,8 +246,10 @@ bool ParseCalibrationFile(const QString &filePath,
     }
 
     if (isGaspMcal && !mcalDets.empty()) {
+        const int dropped = dropSupersededEntries(mcalDets);
         outDetectors = mcalDets;
-        outFormatInfo = QString("GASP Multi-detector format (%1 detectors, piecewise)").arg(mcalDets.size());
+        outFormatInfo = QString("GASP Multi-detector format (%1 detectors, piecewise%2)")
+                            .arg(mcalDets.size()).arg(supersededNote(dropped));
         return true;
     }
 
@@ -220,8 +286,10 @@ bool ParseCalibrationFile(const QString &filePath,
     }
 
     if (isTable && !tableDets.empty()) {
+        const int dropped = dropSupersededEntries(tableDets);
         outDetectors = tableDets;
-        outFormatInfo = QString("Multi-detector table (%1 detectors)").arg(tableDets.size());
+        outFormatInfo = QString("Multi-detector table (%1 detectors%2)")
+                            .arg(tableDets.size()).arg(supersededNote(dropped));
         return true;
     }
 
@@ -251,17 +319,19 @@ bool ParseCalibrationFile(const QString &filePath,
 //==============================================================================
 // SaveCalibrationFile
 //==============================================================================
-bool SaveCalibrationFile(const QString &filePath,
-                         const std::vector<CalibDetector> &detectors,
-                         bool isMcalFormat)
+// Writes the calibration lines. withHeader adds the comment header of a new .mcal file.
+// .cal files are always legacy Xtrackn / gsort records, one per detector whatever their
+// number, and never carry comment lines: gsort's RECAL stops reading at the first line
+// it cannot parse. Record: run det ncoef a0 a1 [a2 a3] (list-directed, as gsort reads it).
+static void writeCalibrationLines(std::ostream &out,
+                                  const std::vector<CalibDetector> &detectors,
+                                  bool isMcalFormat, bool withHeader)
 {
-    QDir().mkpath(QFileInfo(filePath).absolutePath());
-    std::ofstream out(filePath.toStdString());
-    if (!out.is_open()) return false;
-
     if (isMcalFormat) {
-        out << "! GASPware Multi-detector Calibration File\n";
-        out << "! Format: group detId numSegments [order a0 a1 a2 a3 chMax]...\n";
+        if (withHeader) {
+            out << "! GASPware Multi-detector Calibration File\n";
+            out << "! Format: group detId numSegments [order a0 a1 a2 a3 chMax]...\n";
+        }
         for (const auto &det : detectors) {
             out << det.group << " " << det.detectorId << " " << det.segments.size();
             for (const auto &seg : det.segments) {
@@ -274,19 +344,180 @@ bool SaveCalibrationFile(const QString &filePath,
             out << "\n";
         }
     } else {
-        out << "# Energy Calibration Coefficients\n";
         for (const auto &det : detectors) {
-            if (detectors.size() > 1) {
-                out << det.detectorId << " ";
-            }
-            for (const auto &seg : det.segments) {
-                for (double c : seg.coeffs) {
-                    out << std::scientific << std::setprecision(6) << c << " ";
-                }
+            if (det.segments.empty()) continue;
+            const auto &coeffs = det.segments.front().coeffs;   // single segment (checked by callers)
+            char head[32];
+            std::snprintf(head, sizeof(head), "%5d%5d%3d", det.run, det.detectorId, static_cast<int>(coeffs.size()));
+            out << head;
+            for (double c : coeffs) {
+                char num[32];
+                std::snprintf(num, sizeof(num), " %15.8e", c);
+                out << num;
             }
             out << "\n";
         }
     }
+}
+
+// .cal records hold one polynomial per detector; piecewise calibrations need .mcal.
+static bool hasPiecewise(const std::vector<CalibDetector> &detectors)
+{
+    for (const auto &d : detectors) {
+        if (d.segments.size() > 1) return true;
+    }
+    return false;
+}
+
+bool SaveCalibrationFile(const QString &filePath,
+                         const std::vector<CalibDetector> &detectors,
+                         bool isMcalFormat)
+{
+    if (!isMcalFormat && hasPiecewise(detectors)) return false;
+    QDir().mkpath(QFileInfo(filePath).absolutePath());
+    std::ofstream out(filePath.toStdString());
+    if (!out.is_open()) return false;
+    writeCalibrationLines(out, detectors, isMcalFormat, true);
+    return static_cast<bool>(out);
+}
+
+//==============================================================================
+// SaveCalibrationWithPrompt
+//==============================================================================
+// If the destination exists, asks whether to Overwrite it, Merge into it (replace
+// the saved detectors' entries by detector ID, keep the others, add new ones) or
+// Append to it (add lines at the end; on loading, the last entry of a detector wins).
+// Merge and Append keep the existing file's format (.mcal lines or ID table) and
+// refuse files they cannot read. Remote files are downloaded first and uploaded after.
+//==============================================================================
+bool SaveCalibrationWithPrompt(QWidget *parent,
+                               const QString &localPath,
+                               const QString &remotePath,
+                               bool isRemote,
+                               const std::vector<CalibDetector> &detectors,
+                               QString *outSummary)
+{
+    const QString shownPath = (isRemote && !remotePath.isEmpty()) ? remotePath : localPath;
+    const QString fileName = QFileInfo(shownPath).fileName();
+    const QString title = "Save Calibration";
+    auto fail = [&](const QString &msg) {
+        QMessageBox::critical(parent, title, msg);
+        return false;
+    };
+    if (detectors.empty()) return fail("No calibration to save.");
+
+    QStringList ids;
+    for (const auto &d : detectors) ids << QString::number(d.detectorId);
+    const QString idText = (detectors.size() == 1 ? "detector " : "detectors ") + ids.join(", ");
+
+    // 1. Does the destination exist?
+    std::shared_ptr<RemoteSession> session;
+    bool exists = false;
+    if (isRemote && !remotePath.isEmpty()) {
+        session = RemoteSession::globalSession();
+        exists = session && session->isConnected() && session->fileExists(remotePath);
+    } else {
+        exists = QFileInfo::exists(localPath);
+    }
+
+    enum class Mode { Overwrite, Merge, Append } mode = Mode::Overwrite;
+    if (exists) {
+        QMessageBox box(QMessageBox::Question, title,
+                        QString("The file '%1' already exists.").arg(fileName),
+                        QMessageBox::NoButton, parent);
+        box.setInformativeText(QString(
+            "Overwrite: replace the whole file with this calibration.\n\n"
+            "Merge: replace only the entries of %1 (by detector ID), keep all other detectors, "
+            "and add %1 if missing. The file is rewritten, so comment lines are not kept.\n\n"
+            "Append: add this calibration at the end and leave the existing lines untouched. "
+            "When a detector is listed more than once, NuTrackN uses its last entry.").arg(idText));
+        QPushButton *btnOverwrite = box.addButton("Overwrite", QMessageBox::DestructiveRole);
+        QPushButton *btnMerge = box.addButton("Merge", QMessageBox::AcceptRole);
+        QPushButton *btnAppend = box.addButton("Append", QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(btnMerge);
+        box.exec();
+        if (box.clickedButton() == btnOverwrite) mode = Mode::Overwrite;
+        else if (box.clickedButton() == btnMerge) mode = Mode::Merge;
+        else if (box.clickedButton() == btnAppend) mode = Mode::Append;
+        else return false;
+    }
+
+    bool isMcal = shownPath.endsWith(".mcal", Qt::CaseInsensitive);
+    const QString piecewiseMsg = "A piecewise (multi-segment) calibration cannot be written as .cal records, "
+                                 "which hold one polynomial per detector. Save it as .mcal.";
+    QString summary;
+
+    if (mode == Mode::Overwrite) {
+        if (!isMcal && hasPiecewise(detectors)) return fail(piecewiseMsg);
+        if (!SaveCalibrationFile(localPath, detectors, isMcal)) {
+            return fail(QString("Failed to write '%1'.").arg(localPath));
+        }
+        summary = exists ? QString("overwrote the file with %1").arg(idText)
+                         : QString("saved %1").arg(idText);
+    } else {
+        // 2. Read the existing file (remote: refresh the local cache copy first).
+        if (session) {
+            QString err;
+            if (!session->downloadFile(remotePath, localPath, nullptr, &err, nullptr, true, true)) {
+                return fail(QString("Could not download the existing remote file:\n%1").arg(err));
+            }
+        }
+        std::vector<CalibDetector> existing;
+        QString info;
+        const bool readable = ParseCalibrationFile(localPath, existing, info);
+        const bool empty = !readable && info.startsWith("File contains no valid");
+        if (!readable && !empty) {
+            return fail(QString("'%1' could not be read as a calibration file (%2).\n"
+                                "Choose Overwrite to replace it, or save to another file.").arg(fileName, info));
+        }
+        // Keep a .mcal file as .mcal; anything else is (re)written as Xtrackn .cal records.
+        const bool existingIsMcal = readable && info.startsWith("GASP Multi");
+        const bool existingIsXtrackn = readable && info.startsWith("Xtrackn");
+        if (readable) isMcal = existingIsMcal;
+        if (!isMcal && hasPiecewise(detectors)) return fail(piecewiseMsg);
+        if (!isMcal && hasPiecewise(existing)) {
+            return fail(QString("'%1' holds piecewise calibrations, which .cal records cannot hold. "
+                                "Save to a .mcal file instead.").arg(fileName));
+        }
+
+        if (mode == Mode::Merge || empty) {
+            int replaced = 0;
+            std::vector<CalibDetector> merged = existing;
+            for (const auto &d : detectors) {
+                auto it = std::find_if(merged.begin(), merged.end(), [&](const CalibDetector &o) {
+                    return o.detectorId == d.detectorId && o.run == d.run &&
+                           (!existingIsMcal || o.group == d.group);
+                });
+                if (it != merged.end()) { *it = d; ++replaced; }
+                else merged.push_back(d);
+            }
+            if (!SaveCalibrationFile(localPath, merged, isMcal)) {
+                return fail(QString("Failed to write '%1'.").arg(localPath));
+            }
+            summary = QString("merged %1 (%2 replaced, %3 added); the file now holds %4 entr%5")
+                          .arg(idText).arg(replaced).arg(static_cast<int>(detectors.size()) - replaced)
+                          .arg(merged.size()).arg(merged.size() == 1 ? "y" : "ies");
+        } else {
+            if (!existingIsMcal && !existingIsXtrackn) {
+                return fail(QString("'%1' is in an older NuTrackN format (%2), so appended Xtrackn records "
+                                    "would not be read with it.\nChoose Merge, which rewrites the file as "
+                                    "Xtrackn records, or Overwrite.").arg(fileName, info));
+            }
+            std::ofstream out(localPath.toStdString(), std::ios::app);
+            if (!out.is_open()) return fail(QString("Failed to open '%1' for appending.").arg(localPath));
+            writeCalibrationLines(out, detectors, isMcal, false);
+            if (!out) return fail(QString("Failed to append to '%1'.").arg(localPath));
+            summary = QString("appended %1 to the existing %2 entr%3")
+                          .arg(idText).arg(existing.size()).arg(existing.size() == 1 ? "y" : "ies");
+        }
+    }
+
+    // 3. Remote: upload the result.
+    if (isRemote && !remotePath.isEmpty()) {
+        if (!NuFileDialog::finishRemoteSave(localPath, remotePath, nullptr, parent)) return false;
+    }
+    if (outSummary) *outSummary = summary;
     return true;
 }
 
@@ -998,6 +1229,7 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             int selectIdx = 0;
             for (int i = 0; i < static_cast<int>(dets.size()); ++i) {
                 comboDetectors->addItem(
+                    (dets[i].run > 0 ? QString("Run %1, ").arg(dets[i].run) : QString()) +
                     QString("Detector %1 (Group %2, %3 segs)").arg(dets[i].detectorId).arg(dets[i].group).arg(dets[i].segments.size()),
                     dets[i].detectorId);
                 if (dets[i].detectorId == currentDetId) {
@@ -1694,10 +1926,9 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
         QString savePath = NuFileDialog::getSaveFileName(
             &dialog, "Save Calibration File", "calibration.cal",
             "GASP Multi-detector (*.mcal);;Calibration Table (*.cal);;All Files (*)",
-            nullptr, &remotePath, &isRemote);
+            nullptr, &remotePath, &isRemote, -1, false);   // existing files: SaveCalibrationWithPrompt asks
         if (savePath.isEmpty()) return;
 
-        bool isMcal = savePath.endsWith(".mcal", Qt::CaseInsensitive);
         std::vector<CalibDetector> detsToSave;
         if (!loadedDetectors.empty() && tabWidget->currentIndex() == 0) {
             detsToSave = loadedDetectors;
@@ -1716,16 +1947,12 @@ void runEnergyCalibrationDialog(QMainCanvas *mainCanvas, int currentDetId)
             detsToSave.push_back(det);
         }
 
-        if (SaveCalibrationFile(savePath, detsToSave, isMcal)) {
-            if (isRemote && !remotePath.isEmpty()) {
-                NuFileDialog::finishRemoteSave(savePath, remotePath, nullptr, &dialog);
-            }
-            CommandPrompt::logInfo("Calibration",
-                QString("Saved energy calibration (%1) to %2.")
-                    .arg(isMcal ? "mcal" : "cal", isRemote ? remotePath : savePath));
-            QMessageBox::information(&dialog, "Save Calibration", "Calibration successfully saved to:\n" + (isRemote ? remotePath : savePath));
-        } else {
-            QMessageBox::critical(&dialog, "Save Calibration", "Failed to save calibration file.");
+        QString summary;
+        if (SaveCalibrationWithPrompt(&dialog, savePath, remotePath, isRemote, detsToSave, &summary)) {
+            const QString shown = isRemote ? remotePath : savePath;
+            CommandPrompt::logInfo("Calibration", QString("Calibration file %1: %2.").arg(shown, summary));
+            QMessageBox::information(&dialog, "Save Calibration",
+                                     QString("Calibration saved to:\n%1\n\n%2.").arg(shown, summary));
         }
     });
 

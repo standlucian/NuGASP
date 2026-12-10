@@ -189,6 +189,7 @@ public:
 
 public slots:
     void onAutoTraceClicked();
+    void onSeedFromAKClicked();          // AK pattern match on this line list -> seed -> Auto-Trace
 
 private slots:
     void onSourcePresetChanged(int index);

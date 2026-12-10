@@ -1,3 +1,4 @@
+#include "EfficiencyDialog.h"
 #include "PeakFit.h"
 #include "canvas.h"
 #include "Design.h"
@@ -1027,36 +1028,41 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
     }
 
     if (isCalib) {
+        const bool showEff = efficiencyCorrectionActive();   // DE: extra Area/Eff column
         QString headerRow = QString("%1%2%3%4")
             .arg("Peak#",  -10, QChar(' '))
             .arg("Energy", -18, QChar(' '))
             .arg("Area",   -25, QChar(' '))
             .arg("Width",  -15, QChar(' '));
+        if (showEff) headerRow += "Area/Eff";
         CommandPrompt::getInstance()->appendPlainText(headerRow);
 
         std::cout << std::left
                   << std::setw(10) << "Peak#"
                   << std::setw(18) << "Energy"
                   << std::setw(25) << "Area"
-                  << std::setw(15) << "Width" << std::endl;
+                  << std::setw(15) << "Width" << (showEff ? "Area/Eff" : "") << std::endl;
 
         const long long eErr = (std::isnan(dispEnergyError) || std::isinf(dispEnergyError)) ? 0 : qCeil(dispEnergyError * 100);
         const long long wErr = (std::isnan(dispFWHMError) || std::isinf(dispFWHMError)) ? 0 : qCeil(dispFWHMError * 100);
         QString energyStr   = QString("%1(%2)").arg(dispEnergy, 0, 'f', 2).arg(eErr);
         QString fwhmStr     = QString("%1(%2)").arg(dispFWHM, 0, 'f', 2).arg(wErr);
 
+        const QString effStr = showEff
+            ? efficiencyCorrectedAreaText(gaussianIntegral, gaussianIntegralError, dispEnergy) : QString();
         QString dataRow = QString("%1%2%3%4")
             .arg(numberStr)
             .arg(energyStr,           -18, QChar(' '))
             .arg(gaussianIntegralStr, -25, QChar(' '))
             .arg(fwhmStr,             -15, QChar(' '));
+        dataRow += effStr;
         CommandPrompt::getInstance()->appendPlainText(dataRow + "\n");
 
         std::cout << std::left
                   << std::setw(10) << "1"
                   << std::setw(18) << energyStr.toStdString()
                   << std::setw(25) << gaussianIntegralStr.toStdString()
-                  << std::setw(15) << fwhmStr.toStdString() << std::endl;
+                  << std::setw(15) << fwhmStr.toStdString() << effStr.toStdString() << std::endl;
 
         CommandPrompt::logDebug("AutoFit",
             QString("AG fit: Energy=%1 keV, Area=%2, FWHM=%3 keV (step=%4)")
@@ -1778,18 +1784,20 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
     Double_t meanRelResidualPct = (nNonZeroBins > 0) ? (sumRelDiff / nNonZeroBins * 100.0) : 0.0;
 
     // Print table header: if calibrated, show ONLY Energy; if uncalibrated, show ONLY Channels
+    const bool showEff = isCalib && efficiencyCorrectionActive();   // DE: extra Area/Eff column
     if (isCalib) {
         std::cout << std::left
                   << std::setw(10) << "Peak#"
                   << std::setw(18) << "Energy"
                   << std::setw(25) << "Area"
-                  << std::setw(15) << "Width" << std::endl;
+                  << std::setw(15) << "Width" << (showEff ? "Area/Eff" : "") << std::endl;
 
         QString headerRow = QString("%1%2%3%4")
             .arg("Peak#",  -10, QChar(' '))
             .arg("Energy", -18, QChar(' '))
             .arg("Area",   -25, QChar(' '))
             .arg("Width",  -15, QChar(' '));
+        if (showEff) headerRow += "Area/Eff";
         CommandPrompt::getInstance()->appendPlainText(headerRow);
     } else {
         std::cout << std::left
@@ -1929,18 +1937,21 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
             long long roundedEnergyErr = (std::isnan(dispEnergyErr) || std::isinf(dispEnergyErr)) ? 0 : qCeil(dispEnergyErr * 100);
             QString energyStr = QString("%1(%2)").arg(dispEnergy, 0, 'f', 2).arg(roundedEnergyErr);
 
+            const QString effStr = showEff
+                ? efficiencyCorrectedAreaText(peakArea, combinedAreaError, dispEnergy) : QString();
             QString dataRow = QString("%1%2%3%4")
                 .arg(numberStr)
                 .arg(energyStr, -18, QChar(' '))
                 .arg(areaStr,   -25, QChar(' '))
                 .arg(fwhmStr,   -15, QChar(' '));
+            dataRow += effStr;
             CommandPrompt::getInstance()->appendPlainText(dataRow);
 
             std::cout << std::left
                       << std::setw(10) << (i + 1)
                       << std::setw(18) << energyStr.toStdString()
                       << std::setw(25) << areaStr.toStdString()
-                      << std::setw(15) << fwhmStr.toStdString() << std::endl;
+                      << std::setw(15) << fwhmStr.toStdString() << effStr.toStdString() << std::endl;
 
             CommandPrompt::logDebug("MultiFit",
                 QString("CV Peak #%1: Energy=%2 keV, Area=%3, FWHM=%4 keV (step=%5)")

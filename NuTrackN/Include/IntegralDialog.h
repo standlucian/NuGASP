@@ -54,6 +54,8 @@ private:
     QLabel *m_grossAreaLabel;
     QLabel *m_bgAreaLabel;
     QLabel *m_netAreaLabel;
+    QLabel *m_effAreaTitleLabel{nullptr};   // DE: net area / efficiency
+    QLabel *m_effAreaLabel{nullptr};
     QLabel *m_centroidLabel;
     QLabel *m_fwhmTitleLabel{nullptr};
     QLabel *m_fwhmLabel;

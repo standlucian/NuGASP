@@ -5,6 +5,7 @@
 #include "Design.h"
 #include "CalibSources.h"
 #include "RunByRunEngine.h"
+#include "AutoCalibDialog.h"
 
 #include "TF1.h"
 #include "TCanvas.h"
@@ -692,7 +693,7 @@ void TrackFitInspectionDialog::recalculateRegression()
 
         m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, effectiveOrder, N) +
                                TrackFitMath::orderNote(m_polyOrder, effectiveOrder, N, m_allowExactFit));
-        m_lblRms->setText(QString("RMS Residual: &plusmn;%1 keV").arg(m_rmsResidual, 0, 'f', 4));
+        m_lblRms->setText(QString("RMS Residual: ±%1 keV").arg(m_rmsResidual, 0, 'f', 4));
         m_lblFwhm->setText(QString("<b>Resolution:</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
                               .arg(m_fwhmIntercept, 0, 'f', 3).arg(m_fwhmSlope, 0, 'g', 4));
     } else {
@@ -818,6 +819,12 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     m_spinInitOffset->setValue(initialOffset);
     m_spinInitOffset->setFixedWidth(80);
 
+    QPushButton *btnSeedFromAK = new QPushButton("Seed from AK", controlsBox);
+    btnSeedFromAK->setToolTip(
+        "Find the gain and offset by AK pattern matching of this line list against a peak search\n"
+        "(AK's last search settings), then run Auto-Trace. Use it when the spectrum is uncalibrated\n"
+        "or the current calibration is too far off for the search window.");
+
     QLabel *lblWindow = new QLabel("Window (±ch):", controlsBox);
     m_spinSearchWindow = new QSpinBox(controlsBox);
     m_spinSearchWindow->setRange(5, 200);
@@ -841,6 +848,8 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     row2->addSpacing(6);
     row2->addWidget(lblOffset);
     row2->addWidget(m_spinInitOffset);
+    row2->addSpacing(4);
+    row2->addWidget(btnSeedFromAK);
     row2->addSpacing(6);
     row2->addWidget(lblWindow);
     row2->addWidget(m_spinSearchWindow);
@@ -1005,6 +1014,7 @@ TrackFitDialog::TrackFitDialog(QMainCanvas *mainCanvas,
     connect(btnAddLine, &QPushButton::clicked, this, &TrackFitDialog::onAddCustomLine);
     connect(btnRemoveLine, &QPushButton::clicked, this, &TrackFitDialog::onRemoveSelectedLine);
     connect(btnRunAutoTrace, &QPushButton::clicked, this, &TrackFitDialog::onAutoTraceClicked);
+    connect(btnSeedFromAK, &QPushButton::clicked, this, &TrackFitDialog::onSeedFromAKClicked);
     connect(btnViewAllFits, &QPushButton::clicked, this, &TrackFitDialog::onViewAllFitsClicked);
     connect(m_comboPolyOrder, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &TrackFitDialog::onPolyOrderChanged);
@@ -1390,6 +1400,7 @@ void TrackFitDialog::onTileClicked(int peakIndex)
 
     refitCoupledAfterEdit();
     performPolynomialFit();
+    storeSessionState();       // AT follows the Use selection
     refreshTableDisplay();
     updateInspectorView(peakIndex);
 
@@ -1841,6 +1852,7 @@ void TrackFitDialog::refitCoupledAfterEdit()
 //==============================================================================
 void TrackFitDialog::storeSessionState() const
 {
+    if (m_currentRefLines.empty()) return;   // never clear a session with an empty list
     CalibSession &session = calibSession();
     session.lines.clear();
     for (size_t i = 0; i < m_currentRefLines.size(); ++i) {
@@ -1933,12 +1945,98 @@ TrackFitAutoResult TrackFitDialog::runAutomatic()
     out.rmsKeV = m_rmsResidualKeV;
     out.coeffs = m_calibCoeffs;
 
+    // Unattended quality gates. With 3+ lines requested, at least 3 must be fitted so
+    // the calibration is over-determined; and no line may sit more than half a FWHM
+    // from its reference energy, which is what a wrong peak assignment looks like.
+    if (out.requested >= 3 && out.used < 3) {
+        out.error = QString("only %1 of %2 lines were fitted; at least 3 are needed to check the calibration")
+                        .arg(out.used).arg(out.requested);
+        return out;
+    }
+    if (out.used >= 3) {
+        for (const auto &r : m_peakResults) {
+            if (!r.isIncluded || r.fittedCentroid <= 0.0) continue;
+            const double fwhm = (r.fwhmEnergy > 0.0) ? r.fwhmEnergy : 1.0;
+            if (std::abs(r.residualEnergy) > 0.5 * fwhm) {
+                out.error = QString("the %1 keV line is %2 keV off the fitted calibration (more than half its "
+                                    "%3 keV FWHM): likely a wrong peak")
+                                .arg(r.refEnergy, 0, 'f', 2).arg(r.residualEnergy, 0, 'f', 2).arg(fwhm, 0, 'f', 2);
+                return out;
+            }
+        }
+    }
+
     if (!applyToActiveSpectrum(false)) {
         out.error = "could not apply the calibration";
         return out;
     }
     out.ok = true;
     return out;
+}
+
+//==============================================================================
+// onSeedFromAKClicked
+//==============================================================================
+// DT -> AK hand-off: pattern-match every line of the current list (checked or not;
+// more lines make the match more distinctive) against a TSpectrum peak search, with
+// the search settings last used in AK. An unambiguous match seeds the gain / offset
+// directly; an ambiguous or 2-line match is shown first and used only on request.
+// Auto-Trace then runs from the new seed.
+//==============================================================================
+void TrackFitDialog::onSeedFromAKClicked()
+{
+    if (!m_activeHist) return;
+
+    const CalibSession &session = calibSession();
+    AutoCalibParams params;
+    for (const auto &l : m_currentRefLines) {
+        if (l.energy > 0.0) params.energies.push_back(l.energy);
+    }
+    std::sort(params.energies.begin(), params.energies.end());
+    params.energies.erase(std::unique(params.energies.begin(), params.energies.end()), params.energies.end());
+    if (params.energies.size() < 2) {
+        QMessageBox::warning(this, "Seed from AK", "The reference list needs at least 2 lines.");
+        return;
+    }
+    params.minSlope      = session.minSlope;
+    params.maxSlope      = session.maxSlope;
+    params.maxOffset     = session.maxOffset;
+    params.peakSigma     = session.peakSigma;
+    params.peakThreshold = session.peakThreshold;
+
+    AutoCalibMatch match;
+    if (!AutoCalibDialog::matchPeaks(m_activeHist, params, match)) {
+        QMessageBox::warning(this, "Seed from AK",
+                             QString("AK found no match: %1\n\nThe seed is unchanged. Open AK to adjust the "
+                                     "peak search or slope limits.").arg(match.error));
+        return;
+    }
+
+    const QString found = QString("E = %1 + %2 * Ch, %3 of %4 lines matched (RMS %5 ch).")
+                              .arg(match.a0, 0, 'f', 3).arg(match.a1, 0, 'f', 5)
+                              .arg(match.matched).arg(match.linesInRange).arg(match.rmsCh, 0, 'f', 2);
+    QString verdict = "unambiguous";
+    if (!match.isUnambiguous()) {
+        QString why;
+        if (!match.isVerifiable()) {
+            verdict = "unverified";
+            why = "Only 2 lines matched, and 2 points always fit a straight line, so the match cannot be cross-checked.";
+        } else {
+            verdict = "ambiguous";
+            why = QString("A different calibration (E = %1 + %2 * Ch) matches %3 lines, so this match is not "
+                          "clearly the right one.")
+                      .arg(match.runnerUpA0, 0, 'f', 3).arg(match.runnerUpA1, 0, 'f', 5).arg(match.runnerUpMatched);
+        }
+        const auto answer = QMessageBox::question(
+            this, "Seed from AK",
+            QString("AK found %1\n\n%2\n\nUse it as the seed and run Auto-Trace?").arg(found, why),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) return;
+    }
+
+    setInitialCalibration(match.a0, match.a1);
+    CommandPrompt::logInfo("DT", QString("Seeded from AK (%1): %2").arg(verdict, found));
+    onAutoTraceClicked();
 }
 
 //==============================================================================
@@ -1957,6 +2055,7 @@ void TrackFitDialog::onViewAllFitsClicked()
         m_comboPolyOrder->setCurrentIndex(dlg.getPolyOrder() - 1);
     }
     refitCoupledAfterEdit();
+    storeSessionState();
     if (accepted) {
         performPolynomialFit();
         refreshTableDisplay();
@@ -2010,7 +2109,7 @@ void TrackFitDialog::performPolynomialFit()
     m_lblEquation->setText(TrackFitMath::formatEquation(m_calibCoeffs, order, N) +
                            TrackFitMath::orderNote(reqOrder, order, N, allowExact));
     QString rmsText = QString("RMS Residual: %1 keV").arg(m_rmsResidualKeV, 0, 'f', 4);
-    if (!m_engineNote.isEmpty()) rmsText += QString(" &nbsp;(%1)").arg(m_engineNote);
+    if (!m_engineNote.isEmpty()) rmsText += QString("   (%1)").arg(m_engineNote);
     m_lblRmsResidual->setText(rmsText);
     m_lblFwhmEquation->setText(
         QString("<b>Energy Resolution (FWHM):</b> <i>FWHM(E) = %1 + %2 &middot; E (keV)</i>")
@@ -2024,6 +2123,7 @@ void TrackFitDialog::onPolyOrderChanged(int)
 {
     refitCoupledAfterEdit();   // the coupled fit's position model follows the order
     performPolynomialFit();
+    if (!m_peakResults.empty()) storeSessionState();
     refreshTableDisplay();
     refreshGridTiles();
     updateInspectorView(m_selectedPeakIndex);
@@ -2048,6 +2148,7 @@ void TrackFitDialog::onTableItemChanged(QTableWidgetItem *item)
 
     refitCoupledAfterEdit();
     performPolynomialFit();
+    storeSessionState();       // AT follows the Use selection
     refreshTableDisplay();
     refreshGridTiles();
     updateInspectorView(row);
@@ -2137,10 +2238,9 @@ void TrackFitDialog::onSaveClicked()
     QString savePath = NuFileDialog::getSaveFileName(
         this, "Save Calibration File", "trackfit_calibration.cal",
         "Calibration Table (*.cal);;GASP Multi-detector (*.mcal);;All Files (*)",
-        nullptr, &remotePath, &isRemote);
+        nullptr, &remotePath, &isRemote, -1, false);   // existing files: SaveCalibrationWithPrompt asks
     if (savePath.isEmpty()) return;
 
-    bool isMcal = savePath.endsWith(".mcal", Qt::CaseInsensitive);
     CalibDetector det;
     det.group = 1;
     det.detectorId = m_currentDetId;
@@ -2149,12 +2249,11 @@ void TrackFitDialog::onSaveClicked()
     seg.coeffs = m_calibCoeffs;
     det.segments.push_back(seg);
 
-    if (SaveCalibrationFile(savePath, {det}, isMcal)) {
-        if (isRemote && !remotePath.isEmpty()) {
-            NuFileDialog::finishRemoteSave(savePath, remotePath, nullptr, this);
-        }
-        QMessageBox::information(this, "Save Calibration", "Calibration successfully saved to:\n" + (isRemote ? remotePath : savePath));
-    } else {
-        QMessageBox::critical(this, "Save Calibration", "Failed to save calibration file.");
+    QString summary;
+    if (SaveCalibrationWithPrompt(this, savePath, remotePath, isRemote, {det}, &summary)) {
+        const QString shown = isRemote ? remotePath : savePath;
+        CommandPrompt::logInfo("DT", QString("Calibration file %1: %2.").arg(shown, summary));
+        QMessageBox::information(this, "Save Calibration",
+                                 QString("Calibration saved to:\n%1\n\n%2.").arg(shown, summary));
     }
 }

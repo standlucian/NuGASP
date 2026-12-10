@@ -1,3 +1,4 @@
+#include "EfficiencyDialog.h"
 #include "IntegralDialog.h"
 #include "canvas.h"
 #include "Integral.h"
@@ -99,6 +100,11 @@ void IntegralDialog::setupUI()
     resLayout->addWidget(new QLabel("Net Area:"), 2, 0);   resLayout->addWidget(m_netAreaLabel, 2, 1);
     resLayout->addWidget(new QLabel("Centroid:"), 3, 0);   resLayout->addWidget(m_centroidLabel, 3, 1);
     resLayout->addWidget(m_fwhmTitleLabel, 4, 0);          resLayout->addWidget(m_fwhmLabel, 4, 1);
+    m_effAreaTitleLabel = new QLabel("Net Area / Eff:");
+    m_effAreaLabel = new QLabel("-");
+    resLayout->addWidget(m_effAreaTitleLabel, 5, 0);       resLayout->addWidget(m_effAreaLabel, 5, 1);
+    m_effAreaTitleLabel->setVisible(false);
+    m_effAreaLabel->setVisible(false);
 
     mainLayout->addWidget(resGroup, 2, 0, 1, 3);
 
@@ -164,6 +170,21 @@ void IntegralDialog::updateResultLabels(const std::vector<IntegratedPeak> &peaks
         m_grossAreaLabel->setText(QString::number(p.grossArea, 'f', 1) + " +- " + QString::number(roundUp(p.grossAreaError, 1), 'f', 1));
         m_bgAreaLabel->setText(QString::number(p.bgArea, 'f', 1) + " +- " + QString::number(roundUp(p.bgAreaError, 1), 'f', 1));
         m_netAreaLabel->setText(QString::number(p.area, 'f', 1) + " +- " + QString::number(roundUp(p.areaError, 1), 'f', 1));
+        // DE efficiency correction (calibrated spectra only)
+        const bool showEff = efficiencyCorrectionActive() && p.isCalibrated;
+        m_effAreaTitleLabel->setVisible(showEff);
+        m_effAreaLabel->setVisible(showEff);
+        if (showEff) {
+            double eff = 1.0;
+            if (evaluateEfficiency(efficiencyConfig(), p.energy, eff)) {
+                m_effAreaLabel->setText(QString("%1 +- %2  (Eff %3 at %4 keV)")
+                                            .arg(p.area / eff, 0, 'g', 7)
+                                            .arg(roundUp(p.areaError / eff, 1), 0, 'g', 4)
+                                            .arg(eff, 0, 'g', 4).arg(p.energy, 0, 'f', 1));
+            } else {
+                m_effAreaLabel->setText(QString("- (no efficiency at %1 keV)").arg(p.energy, 0, 'f', 1));
+            }
+        }
         if (p.isCalibrated) {
             m_centroidLabel->setText(
                 QString("%1 +- %2 keV (ch %3)")
@@ -185,6 +206,7 @@ void IntegralDialog::updateResultLabels(const std::vector<IntegratedPeak> &peaks
         m_netAreaLabel->setText("-");
         m_centroidLabel->setText("-");
         m_fwhmLabel->setText("-");
+        m_effAreaLabel->setText("-");
     }
 }
 

@@ -1,6 +1,7 @@
 #include "Integral.h"
 #include "Design.h"
 #include "tracknhistogram.h"
+#include "EfficiencyDialog.h"
 
 #include <iostream>
 #include <iomanip>
@@ -251,6 +252,10 @@ void integral_function(TH1F* histogram,
         return;
     }
 
+    // DE efficiency correction: extra Area/Eff column (needs an energy calibration)
+    TracknHistogram *calibHist = dynamic_cast<TracknHistogram*>(histogram);
+    const bool showEff = efficiencyCorrectionActive() && calibHist && calibHist->IsCalibrated();
+
     if (!quiet) {
         // Print table header to terminal and GUI command prompt
         std::cout << std::left
@@ -258,14 +263,17 @@ void integral_function(TH1F* histogram,
                   << std::setw(10) << "Channel"
                   << std::setw(15) << "Energy"
                   << std::setw(25) << "Area"
-                  << std::setw(10) << "Width" << std::endl;
+                  << std::setw(showEff ? 15 : 10) << "Width";
+        if (showEff) std::cout << "Area/Eff";
+        std::cout << std::endl;
 
-        const QString headerRow = QString("%1%2%3%4%5")
+        QString headerRow = QString("%1%2%3%4%5")
             .arg("Integral#", -10, QChar(' '))
             .arg("Channel",   -10, QChar(' '))
             .arg("Energy",    -15, QChar(' '))
             .arg("Area",      -25, QChar(' '))
-            .arg("Width",     -10, QChar(' '));
+            .arg("Width",     showEff ? -15 : -10, QChar(' '));
+        if (showEff) headerRow += "Area/Eff";
         CommandPrompt::getInstance()->appendPlainText(headerRow);
     }
 
@@ -430,28 +438,32 @@ void integral_function(TH1F* histogram,
 
         if (!quiet) {
             // Output to terminal
+            const QString effStr = showEff ? efficiencyCorrectedAreaText(area, areaError, energy) : QString();
             std::cout << std::left
                       << std::setw(10) << numberStr.toStdString()
                       << std::setw(10) << centroidStr.toStdString()
                       << std::setw(15) << energyStr.toStdString()
                       << std::setw(25) << areaStr.toStdString()
-                      << std::setw(10) << fwhmStr.toStdString() << std::endl;
+                      << std::setw(showEff ? 15 : 10) << fwhmStr.toStdString()
+                      << effStr.toStdString() << std::endl;
 
             // Output to application command prompt
-            const QString dataRow = QString("%1%2%3%4%5")
+            QString dataRow = QString("%1%2%3%4%5")
                 .arg(numberStr,   -10, QChar(' '))
                 .arg(centroidStr, -10, QChar(' '))
                 .arg(energyStr,   -15, QChar(' '))
                 .arg(areaStr,     -25, QChar(' '))
-                .arg(fwhmStr,     -10, QChar(' '));
+                .arg(fwhmStr,     showEff ? -15 : -10, QChar(' '));
+            dataRow += effStr;
             CommandPrompt::getInstance()->appendPlainText(dataRow);
 
             // Record in session disk log
             CommandPrompt::logDebug(
                 "Integration",
-                QString("%1 Peak #%2: ch=%3, E=%4, Area=%5, FWHM=%6")
+                QString("%1 Peak #%2: ch=%3, E=%4, Area=%5, FWHM=%6%7")
                     .arg(hasBackground ? "CJ" : "CI")
-                    .arg(numberStr, centroidStr, energyStr, areaStr, fwhmStr));
+                    .arg(numberStr, centroidStr, energyStr, areaStr, fwhmStr)
+                    .arg(showEff ? QString(", Area/Eff=%1").arg(effStr) : QString()));
         }
     }
 

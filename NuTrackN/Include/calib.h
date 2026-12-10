@@ -12,13 +12,16 @@ class TracknHistogram;
 
 struct CalibDetector {
     int group{1};
+    int run{0};          // run / tape number of a legacy Xtrackn .cal record (0 when not run-specific)
     int detectorId{0};
     int numSegments{0};
     std::vector<CalibSegment> segments;
 };
 
 /**
- * @brief Parses calibration files in GASP multi-detector .mcal format or simple .cal / .dat formats.
+ * @brief Parses calibration files: legacy Xtrackn / gsort .cal records ("run det ncoef a0 a1 ..."),
+ *        GASP multi-detector .mcal, and the older NuTrackN "detId a0 a1 ..." table and
+ *        single-polynomial "a0 a1 ..." files (read only).
  * @param filePath Path to the calibration file.
  * @param outDetectors List of parsed detectors and their calibration segments.
  * @param outFormatInfo Summary description of parsed file.
@@ -34,6 +37,19 @@ bool ParseCalibrationFile(const QString &filePath,
 bool SaveCalibrationFile(const QString &filePath,
                          const std::vector<CalibDetector> &detectors,
                          bool isMcalFormat);
+
+/**
+ * @brief Saves with a prompt when the destination exists: Overwrite, Merge (replace the
+ *        saved detectors' entries by ID, keep the rest) or Append. Handles remote
+ *        destinations (download before, upload after). Shows its own error messages;
+ *        returns false on failure or cancel. outSummary describes what was done.
+ */
+bool SaveCalibrationWithPrompt(QWidget *parent,
+                               const QString &localPath,
+                               const QString &remotePath,
+                               bool isRemote,
+                               const std::vector<CalibDetector> &detectors,
+                               QString *outSummary = nullptr);
 
 struct RunCalibResult;
 

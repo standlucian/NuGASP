@@ -46,6 +46,10 @@
 #include <QToolBar>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include <QSettings>
+#include <QDialogButtonBox>
+#include <QComboBox>
+#include <QDialog>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -532,7 +536,7 @@ QMainCanvas::QMainCanvas(QWidget *parent)
     connect(canvas, &QRootCanvas::requestEnCalDialog, this, &QMainCanvas::openEnCalDialog);
     connect(canvas, &QRootCanvas::requestTrackFitDialog, this, &QMainCanvas::openTrackFitDialog);
     connect(canvas, &QRootCanvas::requestCTCalibration, this, &QMainCanvas::openCTCalibration);
-    connect(canvas, &QRootCanvas::requestATCalibration, this, &QMainCanvas::executeATCalibration);
+    connect(canvas, &QRootCanvas::requestATCalibration, this, [this]() { executeATCalibration(true); });
     
     // Block 3: Setup & Parameter Definition Dialogs
     connect(canvas, &QRootCanvas::requestDisplayParamsDialog, this, &QMainCanvas::openDisplayParamsDialog);
@@ -1094,7 +1098,7 @@ void QMainCanvas::onSpectrumIncrement()
 // the active spectrum and summarised on one console line. On any failure the
 // calibration is left unchanged. Usable in macros and macro cycles.
 //==============================================================================
-void QMainCanvas::executeATCalibration()
+void QMainCanvas::executeATCalibration(bool interactive)
 {
     TracknHistogram *hist = getActiveTracknHistogram();
     if (!hist) {
@@ -1102,10 +1106,19 @@ void QMainCanvas::executeATCalibration()
         return;
     }
 
+    // No source yet in this session: ask once when AT was started by hand. A macro or
+    // cycle never shows the box (it could not be answered unattended) and just stops.
+    if (!calibSession().hasLines() && interactive && !chooseATSource()) return;
+
     // Copy: the DT step below records its own (identical) settings into the session.
     const CalibSession session = calibSession();
+    if (session.hasLines() && !session.sourceName.isEmpty()) {
+        QSettings("NuGASP", "NuTrackN").setValue("AT/lastSource", session.sourceName);   // next session's suggestion
+    }
     if (!session.hasLines()) {
-        CommandPrompt::logWarning("AT", "No reference lines yet. Run AK or DT once to choose the source; AT reuses it.");
+        CommandPrompt::logWarning("AT", "No calibration source set. AT does not choose a source itself: first run AK "
+                                        "(Search & Match Peaks) or DT (Auto-Trace & Fit) once in this session; AT then reuses that "
+                                        "source, its checked lines and settings.");
         return;
     }
 
@@ -1119,6 +1132,12 @@ void QMainCanvas::executeATCalibration()
     params.maxOffset     = session.maxOffset;
     params.peakSigma     = session.peakSigma;
     params.peakThreshold = session.peakThreshold;
+    if (params.energies.size() < 2) {
+        CommandPrompt::logWarning("AT", QString("Spectrum #%1: the reference list has only %2 line; AT needs at least 2 "
+                                                "(3 or more to work on an uncalibrated spectrum). Calibration unchanged.")
+                                            .arg(m_currentSpectrumIndex).arg(params.energies.size()));
+        return;
+    }
 
     AutoCalibMatch match;
     if (!AutoCalibDialog::matchPeaks(hist, params, match)) {
@@ -1128,9 +1147,29 @@ void QMainCanvas::executeATCalibration()
     }
     // Unattended, only trust a match that clearly beats every different calibration
     // (AutoCalibMatch::isUnambiguous). A 2-line list cannot be cross-checked at all.
+    // A 2-line match always fits (two points make a line), so AT accepts one only as
+    // drift tracking: the spectrum must already be calibrated and AK must place both
+    // lines within the DT search window of where the current calibration puts them.
     QString akNote;
     if (params.energies.size() == 2) {
-        akNote = "2-line source: the match cannot be cross-checked";
+        if (!hist->IsCalibrated() || hist->GetCalibA1() <= 0.0) {
+            CommandPrompt::logWarning("AT", QString("Spectrum #%1: a 2-line source cannot be verified on an uncalibrated "
+                                                    "spectrum. Calibrate it once (AK, DT, Cal2P), then AT can track it. "
+                                                    "Calibration unchanged.").arg(m_currentSpectrumIndex));
+            return;
+        }
+        double worst = 0.0;
+        for (double e : params.energies) {
+            worst = std::max(worst, std::abs((e - match.a0) / match.a1 - hist->EnergyToChannel(e)));
+        }
+        if (worst > session.searchWindow) {
+            CommandPrompt::logWarning("AT", QString("Spectrum #%1: AK's 2-line match is %2 ch away from the current "
+                                                    "calibration (more than the %3 ch search window), so it cannot be "
+                                                    "trusted. Calibration unchanged.")
+                                                .arg(m_currentSpectrumIndex).arg(worst, 0, 'f', 1).arg(session.searchWindow));
+            return;
+        }
+        akNote = QString("2-line source, checked only against the previous calibration (AK within %1 ch)").arg(worst, 0, 'f', 1);
     } else if (!match.isUnambiguous()) {
         CommandPrompt::logWarning("AT", QString("Spectrum #%1: AK step is ambiguous (%2 lines matched, RMS %3 ch; a different "
                                                 "calibration matches %4). Calibration unchanged.")
@@ -1175,6 +1214,102 @@ void QMainCanvas::executeATCalibration()
     if (!akNote.isEmpty()) {
         CommandPrompt::logWarning("AT", QString("Spectrum #%1: %2.").arg(m_currentSpectrumIndex).arg(akNote));
     }
+}
+
+//==============================================================================
+// QMainCanvas::chooseATSource
+//==============================================================================
+// Shown by the first interactive AT of a session when neither AK nor DT has set a
+// source. The source last used by AT is pre-selected (a suggestion only: nothing is
+// kept active across restarts). "Use and Run AT" sets the session source with the
+// catalog's strong lines checked and the default search / fit settings; the AK / DT
+// buttons open those dialogs instead, for manual energies, files or tuned settings.
+// Returns true when AT should continue.
+//==============================================================================
+bool QMainCanvas::chooseATSource()
+{
+    const auto &cat = calibSourceCatalog();
+    if (cat.empty()) return false;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("AT: Calibration Source");
+    auto *layout = new QVBoxLayout(&dlg);
+
+    dlg.setMinimumWidth(560);
+    auto *intro = new QLabel(
+        "AT recalibrates the active spectrum without dialogs, using a calibration source chosen once per "
+        "session. No source has been set yet in this session.\n\n"
+        "Choose a standard source here (strong lines, default settings), or set the source up in AK or DT "
+        "for manual energies, an energy file or tuned settings; then press AT again.", &dlg);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto *combo = new QComboBox(&dlg);
+    for (const auto &src : cat) combo->addItem(src.label);
+    const QString last = QSettings("NuGASP", "NuTrackN").value("AT/lastSource").toString();
+    int pre = findCalibSource(last);
+    if (pre < 0) pre = std::max(0, findCalibSource("152Eu"));
+    combo->setCurrentIndex(pre);
+    layout->addWidget(combo);
+
+    auto *details = new QLabel(&dlg);
+    details->setWordWrap(true);
+    details->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    layout->addWidget(details);
+    layout->setSizeConstraint(QLayout::SetFixedSize);   // grow / shrink with the details text
+
+    auto *buttons = new QDialogButtonBox(&dlg);
+    QPushButton *btnRun = buttons->addButton("Use and Run AT", QDialogButtonBox::AcceptRole);
+    QPushButton *btnAK = buttons->addButton("Set Up in AK...", QDialogButtonBox::ActionRole);
+    QPushButton *btnDT = buttons->addButton("Set Up in DT...", QDialogButtonBox::ActionRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    btnRun->setDefault(true);
+    layout->addWidget(buttons);
+
+    auto refresh = [&]() {
+        const CalibSource &src = cat[combo->currentIndex()];
+        QStringList fitted;
+        for (const CalibLine &l : src.lines) {
+            if (l.primary) fitted << QString::number(l.energy, 'f', 1);
+        }
+        QString text = QString("Lines fitted by the DT step: %1 keV (%2 of %3 lines; AK matches all of them).")
+                           .arg(fitted.join(", ")).arg(fitted.size()).arg(src.lines.size());
+        if (src.lines.size() == 1) {
+            text += "\nA single line cannot calibrate a spectrum: AT needs at least 2.";
+        } else if (src.lines.size() == 2) {
+            text += "\n2-line source: AT only tracks drift on a spectrum that is already calibrated.";
+        }
+        details->setText(text);
+        btnRun->setEnabled(src.lines.size() >= 2);
+    };
+    connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, refresh);
+    refresh();
+
+    QAbstractButton *clicked = nullptr;
+    connect(buttons, &QDialogButtonBox::clicked, &dlg, [&](QAbstractButton *b) {
+        clicked = b;
+        if (buttons->buttonRole(b) == QDialogButtonBox::RejectRole) dlg.reject();
+        else dlg.accept();
+    });
+    dlg.exec();
+
+    if (clicked == btnAK) {
+        openAutoCalibDialog();
+        return false;
+    }
+    if (clicked == btnDT) {
+        openTrackFitDialog();
+        return false;
+    }
+    if (clicked != btnRun) return false;
+
+    const CalibSource &src = cat[combo->currentIndex()];
+    CalibSession session;   // default AK / DT settings
+    session.sourceName = src.name;
+    for (const CalibLine &l : src.lines) session.lines.push_back({l.energy, l.uncertainty, l.primary});
+    calibSession() = session;
+    CommandPrompt::logInfo("AT", QString("Source set to %1 for this session (default settings).").arg(src.name));
+    return true;
 }
 
 //==============================================================================
@@ -2369,7 +2504,7 @@ void QMainCanvas::onDirectAutoTrace() {
         QMessageBox::warning(this, "AutoTrace / TrackFit", "No active spectrum loaded in the selected pad.");
         return;
     }
-    executeATCalibration();
+    executeATCalibration(true);
     TrackFitDialog dlg(this, hist, m_currentSpectrumIndex, this);
     dlg.onAutoTraceClicked();
     if (canvas) {
@@ -3356,7 +3491,10 @@ void QMainCanvas::writeAreaLogHeader(bool isFitting) {
         specName = QStringLiteral("Active Spectrum");
     }
 
-    const QString targetTag = QString("%1 | %2").arg(specName, unitTag);
+    // DE efficiency correction: Net/Eff columns (energy calibration needed)
+    const bool showEff = isCalib && efficiencyCorrectionActive();
+    const QString targetTag = QString("%1 | %2%3").arg(specName, unitTag, showEff ? " | Eff-corrected" : "");
+    m_areaLogShowEff = showEff;
     if (m_lastAreaLogContext == targetContext && m_lastAreaLogTarget == targetTag) return;
 
     m_lastAreaLogContext = targetContext;
@@ -3371,13 +3509,17 @@ void QMainCanvas::writeAreaLogHeader(bool isFitting) {
     }
     const QString centCol = QString("Centroid (%1)").arg(unitTag);
     const QString fwhmCol = QString("FWHM (%1)").arg(unitTag);
-    const QString headerRow = QString("%1%2%3%4%5%6\n")
+    QString headerRow = QString("%1%2%3%4%5%6\n")
         .arg(centCol,    -16, QChar(' '))
         .arg(fwhmCol,    -14, QChar(' '))
         .arg("Gross",    -18, QChar(' '))
         .arg("Net",      -18, QChar(' '))
         .arg("Bkg",      -18, QChar(' '))
         .arg("Error",    -14, QChar(' '));
+    if (showEff) {
+        headerRow.chop(1);
+        headerRow += QString("%1%2\n").arg("Net/Eff", -18, QChar(' ')).arg("Error/Eff", -14, QChar(' '));
+    }
     m_areaLogStream << headerRow;
     m_areaLogStream << sepLine;
     m_areaLogStream.flush();
@@ -3385,13 +3527,25 @@ void QMainCanvas::writeAreaLogHeader(bool isFitting) {
 
 void QMainCanvas::writeAreaLogData(double centroid, double fwhm, double gross, double net, double background, double error) {
     if (!m_isAreaLoggingEnabled || !m_areaLogFile.isOpen()) return;
-    const QString dataRow = QString("%1%2%3%4%5%6\n")
+    QString dataRow = QString("%1%2%3%4%5%6\n")
         .arg(QString::number(centroid, 'f', 2),   -16, QChar(' '))
         .arg(QString::number(fwhm, 'f', 2),       -14, QChar(' '))
         .arg(QString::number(gross, 'f', 1),      -18, QChar(' '))
         .arg(QString::number(net, 'f', 1),        -18, QChar(' '))
         .arg(QString::number(background, 'f', 1), -18, QChar(' '))
         .arg(QString::number(error, 'f', 1),      -14, QChar(' '));
+    if (m_areaLogShowEff) {
+        // centroid is the peak energy (keV) whenever the block has Net/Eff columns
+        double eff = 1.0;
+        dataRow.chop(1);
+        if (evaluateEfficiency(efficiencyConfig(), centroid, eff)) {
+            dataRow += QString("%1%2\n")
+                .arg(QString::number(net / eff, 'f', 1),   -18, QChar(' '))
+                .arg(QString::number(error / eff, 'f', 1), -14, QChar(' '));
+        } else {
+            dataRow += QString("%1%2\n").arg("-", -18, QChar(' ')).arg("-", -14, QChar(' '));
+        }
+    }
     m_areaLogStream << dataRow;
     m_areaLogStream.flush();
 }
@@ -3477,32 +3631,6 @@ void QMainCanvas::openRunByRunManager() {
     RunByRunManager dlg(this, this);
     dlg.exec();
     if (canvas) canvas->setFocus();
-}
-
-double QMainCanvas::evaluateEfficiency(double energyKeV) const {
-    if (m_efficiencyConfig.type == EfficiencyType::None) {
-        return 1.0;
-    }
-    if (m_efficiencyConfig.type == EfficiencyType::Polynomial) {
-        if (energyKeV <= 0.01) return 1.0;
-        double lnE = std::log(energyKeV);
-        double sum = 0.0;
-        double term = 1.0;
-        for (double c : m_efficiencyConfig.coeffs) {
-            sum += c * term;
-            term *= lnE;
-        }
-        double eff = std::exp(sum) * m_efficiencyConfig.scalingFactor;
-        return (eff > 0.0) ? eff : 1.0;
-    }
-    if (m_efficiencyConfig.type == EfficiencyType::Spectrum) {
-        const auto &vec = m_efficiencyConfig.spectrumData;
-        int idx = static_cast<int>(std::round(energyKeV));
-        if (idx >= 0 && idx < static_cast<int>(vec.size()) && vec[idx] > 0.0) {
-            return vec[idx] * m_efficiencyConfig.scalingFactor;
-        }
-    }
-    return 1.0;
 }
 
 //==============================================================================

@@ -360,9 +360,6 @@ public:
    void openPeakWidthModeDialog();
    void openAutoCalibDialog();
    void openRunByRunManager();
-   const EfficiencyConfig& getEfficiencyConfig() const { return m_efficiencyConfig; }
-   void setEfficiencyConfig(const EfficiencyConfig &cfg) { m_efficiencyConfig = cfg; }
-   double evaluateEfficiency(double energyKeV) const;
          int numberoftimes=1;
    std::vector<int> colors_hist={4,2,3,7,6,1,5,28,38,30,8};
 
@@ -482,7 +479,8 @@ public slots:
     // Energy calibration dialogs
     void openEnCalDialog();
     void openTrackFitDialog();
-    void executeATCalibration();   // AT: automatic AK + DT refit, no dialogs
+    void executeATCalibration(bool interactive = false);   // AT: automatic AK + DT refit, no dialogs
+    bool chooseATSource();         // first interactive AT of a session: pick the source
     void openCTCalibration();      // CT: batch TrackFit -> Run-by-Run manager (AR)
     void openIntegralDialog();
     void closeIntegralDialog();
@@ -662,6 +660,7 @@ protected:
     bool            m_isAreaLoggingEnabled{false};
     AreaLogContext  m_lastAreaLogContext{AreaLogContext::None};
     QString         m_lastAreaLogTarget;
+    bool            m_areaLogShowEff{false};    // current block has Net/Eff columns (DE)
     QFile           m_areaLogFile;
     QTextStream     m_areaLogStream;
     QString         m_areaLogRemotePath;
@@ -674,7 +673,6 @@ protected:
     int             m_gridDivisionsY{10};
     int             m_gridLineWidth{1};
     int             m_gridLineStyle{2}; // 1 = Solid, 2 = Dashed, 3 = Dotted
-    EfficiencyConfig m_efficiencyConfig;
 
     // Block 4: Macros
     std::map<int, MacroDefinition> m_macros;
