@@ -246,6 +246,7 @@ fi
 # Qt frameworks are left to macdeployqt.
 FW_DIR="${APP_BUNDLE}/Contents/Frameworks"
 ROOT_PCM_DIR="${APP_BUNDLE}/Contents/Resources/root/lib"
+BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
 list_bundle_binaries() {
     find "${FW_DIR}" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0
     printf '%s\0' "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
@@ -261,8 +262,10 @@ while [ "${added}" -eq 1 ]; do
             if [ -e "${FW_DIR}/${name}" ]; then continue; fi
             src=""
             case "${dep}" in
-                @rpath/*)
-                    if [ -n "${ROOT_LIBDIR}" ] && [ -e "${ROOT_LIBDIR}/${name}" ]; then src="${ROOT_LIBDIR}/${name}"; fi ;;
+                @rpath/*|@loader_path/*|@executable_path/*)
+                    # ROOT libraries first, then Homebrew's shared lib dir (e.g. brotli refers to its siblings via @rpath)
+                    if [ -n "${ROOT_LIBDIR}" ] && [ -e "${ROOT_LIBDIR}/${name}" ]; then src="${ROOT_LIBDIR}/${name}"
+                    elif [ -e "${BREW_PREFIX}/lib/${name}" ]; then src="${BREW_PREFIX}/lib/${name}"; fi ;;
                 /opt/homebrew/*|/usr/local/*)
                     if [ -e "${dep}" ]; then src="${dep}"; fi ;;
             esac
