@@ -204,8 +204,11 @@ cp -a "${SCRIPT_DIR}/nutrackn_launcher" "${APP_BUNDLE}/Contents/MacOS/nutrackn"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/nutrackn" "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
 
 # Copy essential CERN ROOT dynamic libraries & PCMs
+# Note: keep .pcm data files under Resources/root/lib (not Contents/Frameworks)
+# so Apple codesign --strict sees only valid frameworks and Mach-O libraries in Frameworks/.
 if [ -d "${ROOT_LIBDIR}" ]; then
     echo "    Bundling essential ROOT dylibs and Cling dictionaries from ${ROOT_LIBDIR}..."
+    mkdir -p "${APP_BUNDLE}/Contents/Resources/root/lib"
     ROOT_ESSENTIAL_MODULES=(
         Core Cling RIO Thread Imt Rint
         MathCore Matrix Minuit Fumili Physics
@@ -216,8 +219,8 @@ if [ -d "${ROOT_LIBDIR}" ]; then
     for mod in "${ROOT_ESSENTIAL_MODULES[@]}"; do
         cp -a "${ROOT_LIBDIR}/lib${mod}.dylib"* "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
         cp -a "${ROOT_LIBDIR}/lib${mod}.so"* "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
-        cp -a "${ROOT_LIBDIR}/lib${mod}_rdict.pcm" "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
-        cp -a "${ROOT_LIBDIR}/${mod}.pcm" "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
+        cp -a "${ROOT_LIBDIR}/lib${mod}_rdict.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
+        cp -a "${ROOT_LIBDIR}/${mod}.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
     done
 
     ROOT_CORE_PCMS=(
@@ -227,7 +230,7 @@ if [ -d "${ROOT_LIBDIR}" ]; then
         std libc
     )
     for pcm in "${ROOT_CORE_PCMS[@]}"; do
-        cp -a "${ROOT_LIBDIR}/${pcm}.pcm" "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
+        cp -a "${ROOT_LIBDIR}/${pcm}.pcm" "${APP_BUNDLE}/Contents/Resources/root/lib/" 2>/dev/null || true
     done
 fi
 
@@ -237,28 +240,50 @@ if [ -d "${LIBSSH2_PREFIX}/lib" ]; then
     cp -a "${LIBSSH2_PREFIX}/lib/libssh2"*.dylib "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
 fi
 
-# Fix dynamic linker load paths (@rpath)
+# Ensure all copied binaries/frameworks are user-writable before install_name_tool / strip / codesign
+find "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Frameworks" "${APP_BUNDLE}/Contents/PlugIns" -type f -exec chmod u+w {} + 2>/dev/null || true
+
+# Fix dynamic linker load paths (@rpath) on real Mach-O files (skip symlinks)
 echo "    Configuring Mach-O @rpath library references..."
+codesign --remove-signature "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
 install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
 
-# Point all bundled ROOT dylibs/so files to @rpath
-for dylib in "${APP_BUNDLE}/Contents/Frameworks/"*.dylib "${APP_BUNDLE}/Contents/Frameworks/"*.so; do
-    if [ -f "$dylib" ]; then
-        install_name_tool -id "@rpath/$(basename "$dylib")" "$dylib" 2>/dev/null || true
-    fi
-done
+# Point all bundled ROOT/libssh2 dylibs/so files (non-symlinks) to @rpath
+while IFS= read -r -d '' dylib; do
+    codesign --remove-signature "$dylib" 2>/dev/null || true
+    install_name_tool -id "@rpath/$(basename "$dylib")" "$dylib" 2>/dev/null || true
+    install_name_tool -add_rpath "@loader_path" "$dylib" 2>/dev/null || true
+done < <(find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
 
 # Strip local debug symbols to reduce bundle size
 if command -v strip >/dev/null 2>&1; then
     echo "    Stripping local debug symbols from Mach-O binaries..."
     strip -x "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin" 2>/dev/null || true
-    find "${APP_BUNDLE}/Contents/Frameworks" -type f \( -name "*.dylib" -o -name "*.so" \) -exec strip -x {} + 2>/dev/null || true
+    find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -exec strip -x {} + 2>/dev/null || true
 fi
 
-# Re-sign the application bundle (mandatory on Apple Silicon arm64 after install_name_tool / strip)
+# Re-sign the application bundle inside-out (mandatory on Apple Silicon arm64 after install_name_tool / strip)
 if command -v codesign >/dev/null 2>&1; then
-    echo "    Applying ad-hoc code signature to NuTrackN.app..."
-    codesign --force --deep --sign - "${APP_BUNDLE}" 2>/dev/null || true
+    echo "    Applying ad-hoc code signatures inside-out to NuTrackN.app..."
+    # 1. Loose dylibs/so in PlugIns and Frameworks (regular files only)
+    while IFS= read -r -d '' bin; do
+        codesign --force --sign - "$bin"
+    done < <(find "${APP_BUNDLE}/Contents/PlugIns" "${APP_BUNDLE}/Contents/Frameworks" -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
+
+    # 2. Qt frameworks
+    while IFS= read -r -d '' fw; do
+        codesign --force --deep --sign - "$fw"
+    done < <(find "${APP_BUNDLE}/Contents/Frameworks" -maxdepth 1 -name "*.framework" -print0)
+
+    # 3. Real Mach-O executable (CFBundleExecutable is the shell wrapper nutrackn)
+    codesign --force --sign - "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
+
+    # 4. Outer .app bundle
+    codesign --force --sign - "${APP_BUNDLE}"
+
+    echo "    Verifying ad-hoc code signatures..."
+    codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+    codesign --verify --strict --verbose=2 "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
 fi
 
 # ------------------------------------------------------------------------------
@@ -273,8 +298,8 @@ DMG_STAGE="${BUILD_DIR}/dmg_stage"
 rm -rf "${DMG_STAGE}" "${OUTPUT_DMG}"
 mkdir -p "${DMG_STAGE}"
 
-# Copy App bundle and create /Applications shortcut
-cp -a "${APP_BUNDLE}" "${DMG_STAGE}/NuTrackN.app"
+# Copy App bundle (preserving symlinks & code signatures) and create /Applications shortcut
+ditto "${APP_BUNDLE}" "${DMG_STAGE}/NuTrackN.app"
 ln -s "/Applications" "${DMG_STAGE}/Applications"
 
 # Create disk image

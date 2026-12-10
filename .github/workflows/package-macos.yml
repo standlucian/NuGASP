@@ -44,7 +44,33 @@ jobs:
       - name: Verify Packaged macOS Bundle & DMG
         run: |
           ls -lh dist/
+          codesign --verify --deep --strict --verbose=2 packaging/macos/build/NuTrackN.app
+          codesign --verify --strict --verbose=2 packaging/macos/build/NuTrackN.app/Contents/MacOS/nutrackn_bin
           ./packaging/macos/build/NuTrackN.app/Contents/MacOS/nutrackn --help
+
+      - name: Smoke-test launch of packaged app
+        run: |
+          # --help is answered by the shell launcher and never loads nutrackn_bin or its libraries;
+          # start the real program so dyld, code signatures and ROOT dictionary (.pcm) lookup are exercised.
+          LOG="${RUNNER_TEMP}/nutrackn_smoke.log"
+          ./packaging/macos/build/NuTrackN.app/Contents/MacOS/nutrackn > "${LOG}" 2>&1 &
+          PID=$!
+          sleep 10
+          if ! kill -0 "${PID}" 2>/dev/null; then
+            STATUS=0
+            wait "${PID}" || STATUS=$?
+            cat "${LOG}"
+            echo "::error::NuTrackN exited during startup (status ${STATUS})"
+            exit 1
+          fi
+          kill "${PID}" 2>/dev/null || true
+          wait "${PID}" 2>/dev/null || true
+          cat "${LOG}"
+          if grep -E "TCling::LoadPCM|Library not loaded|Code Signature Invalid|Error in <TCling" "${LOG}"; then
+            echo "::error::NuTrackN started but logged library or ROOT dictionary errors (see above)"
+            exit 1
+          fi
+          echo "NuTrackN stayed up for 10 s with no library or PCM errors."
 
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
