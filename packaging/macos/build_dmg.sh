@@ -240,6 +240,56 @@ if [ -d "${LIBSSH2_PREFIX}/lib" ]; then
     cp -a "${LIBSSH2_PREFIX}/lib/libssh2"*.dylib "${APP_BUNDLE}/Contents/Frameworks/" 2>/dev/null || true
 fi
 
+# Pull in every library the bundled binaries still need (dependency closure via otool -L):
+# ROOT libraries referenced as @rpath/... that the module list above missed (e.g. libImt -> libMultiProc),
+# and Homebrew libraries referenced by absolute path (e.g. tbb, zstd), which end users do not have.
+# Qt frameworks are left to macdeployqt.
+FW_DIR="${APP_BUNDLE}/Contents/Frameworks"
+ROOT_PCM_DIR="${APP_BUNDLE}/Contents/Resources/root/lib"
+list_bundle_binaries() {
+    find "${FW_DIR}" -maxdepth 1 -type f \( -name "*.dylib" -o -name "*.so" \) -print0
+    printf '%s\0' "${APP_BUNDLE}/Contents/MacOS/nutrackn_bin"
+}
+echo "    Resolving remaining library dependencies..."
+added=1
+while [ "${added}" -eq 1 ]; do
+    added=0
+    while IFS= read -r -d '' bin; do
+        while IFS= read -r dep; do
+            case "${dep}" in *.framework/*) continue ;; esac
+            name="$(basename "${dep}")"
+            if [ -e "${FW_DIR}/${name}" ]; then continue; fi
+            src=""
+            case "${dep}" in
+                @rpath/*)
+                    if [ -n "${ROOT_LIBDIR}" ] && [ -e "${ROOT_LIBDIR}/${name}" ]; then src="${ROOT_LIBDIR}/${name}"; fi ;;
+                /opt/homebrew/*|/usr/local/*)
+                    if [ -e "${dep}" ]; then src="${dep}"; fi ;;
+            esac
+            if [ -z "${src}" ]; then continue; fi
+            echo "      + ${name} (needed by $(basename "${bin}"))"
+            cp -L "${src}" "${FW_DIR}/${name}"
+            chmod u+w "${FW_DIR}/${name}"
+            base="${name%.so}"; base="${base%.dylib}"
+            if [ -e "${ROOT_LIBDIR}/${base}_rdict.pcm" ]; then cp -a "${ROOT_LIBDIR}/${base}_rdict.pcm" "${ROOT_PCM_DIR}/"; fi
+            if [ -e "${ROOT_LIBDIR}/${base#lib}.pcm" ]; then cp -a "${ROOT_LIBDIR}/${base#lib}.pcm" "${ROOT_PCM_DIR}/"; fi
+            added=1
+        done < <(otool -L "${bin}" | tail -n +2 | awk '{print $1}')
+    done < <(list_bundle_binaries)
+done
+
+# Point absolute Homebrew references at the bundled copies
+while IFS= read -r -d '' bin; do
+    while IFS= read -r dep; do
+        case "${dep}" in *.framework/*) continue ;; /opt/homebrew/*|/usr/local/*) ;; *) continue ;; esac
+        name="$(basename "${dep}")"
+        if [ -e "${FW_DIR}/${name}" ]; then
+            codesign --remove-signature "${bin}" 2>/dev/null || true
+            install_name_tool -change "${dep}" "@rpath/${name}" "${bin}" 2>/dev/null || true
+        fi
+    done < <(otool -L "${bin}" | tail -n +2 | awk '{print $1}')
+done < <(list_bundle_binaries)
+
 # Ensure all copied binaries/frameworks are user-writable before install_name_tool / strip / codesign
 find "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Frameworks" "${APP_BUNDLE}/Contents/PlugIns" -type f -exec chmod u+w {} + 2>/dev/null || true
 
