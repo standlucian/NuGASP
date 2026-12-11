@@ -166,9 +166,18 @@ public:
                                                double minCounts, double energy,
                                                const FitFixedParams &fixed);
 
-    // Extract smooth 1D Compton continuum background using iterative SNIP peak-clipping
+    // Extract smooth 1D Compton continuum background using iterative SNIP peak-clipping.
+    // If maxUsedChannel >= 0, the continuum is only guaranteed exact for channels [0, maxUsedChannel]
+    // (computed over that range plus the SNIP reach); beyond it the returned background equals the
+    // spectrum itself (zero net counts). The returned vector always has the spectrum's length.
     static std::vector<double> computeSnipContinuum(const std::vector<double> &spectrum,
-                                                    int iterations = 20);
+                                                    int iterations = 20,
+                                                    int maxUsedChannel = -1);
+
+    // Highest channel a batch fit can touch for the given tracked/base centroids (SNIP range limit)
+    static int batchChannelLimit(const RunByRunConfig &config,
+                                 const std::vector<double> &centroidsA,
+                                 const std::vector<double> &centroidsB);
 
     // Evaluate SNIP continuum at continuous GASP coordinate channelX (where bin k has center k + 0.5)
     static double evalSnipAt(const std::vector<double> &snipBg, double channelX);

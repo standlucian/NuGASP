@@ -25,6 +25,8 @@
 #include <cstring>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <type_traits>
 
 QString spectrumFormatToString(SpectrumFormat format)
 {
@@ -304,6 +306,31 @@ SpectrumDetectionResult AutoDetectSpectrumFile(const std::string &filename)
     return res;
 }
 
+namespace {
+// Reads up to targetLen values of type T for spectrum specIdx in a single bulk read
+// (stops early at EOF; non-finite floating-point values are zeroed).
+template <typename T>
+void ReadBinaryBlock(std::ifstream &file, int specIdx, int targetLen, std::vector<double> &outData)
+{
+    const uint64_t byteOffset = static_cast<uint64_t>(specIdx) * static_cast<uint64_t>(targetLen) * sizeof(T);
+    file.seekg(static_cast<std::streamoff>(byteOffset), std::ios::beg);
+    if (!file) return;
+
+    std::vector<T> buf(static_cast<size_t>(targetLen));
+    file.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size() * sizeof(T)));
+    const size_t nRead = static_cast<size_t>(file.gcount()) / sizeof(T);
+
+    outData.resize(nRead);
+    for (size_t i = 0; i < nRead; ++i) {
+        double v = static_cast<double>(buf[i]);
+        if constexpr (std::is_floating_point_v<T>) {
+            if (!std::isfinite(v)) v = 0.0;
+        }
+        outData[i] = v;
+    }
+}
+} // namespace
+
 //==============================================================================
 // ReadSpectrumData
 //==============================================================================
@@ -324,48 +351,18 @@ bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int re
     const int specIdx = std::max(0, spectrumIndex);
 
     switch (format) {
-        case SpectrumFormat::LongInt32: {
-            const uint64_t byteOffset = static_cast<uint64_t>(specIdx) * targetLen * sizeof(uint32_t);
-            file.seekg(byteOffset, std::ios::beg);
-            uint32_t val = 0;
-            while (file.read(reinterpret_cast<char*>(&val), sizeof(val))) {
-                outData.push_back(static_cast<double>(val));
-                if (static_cast<int>(outData.size()) >= targetLen) break;
-            }
+        case SpectrumFormat::LongInt32:
+            ReadBinaryBlock<uint32_t>(file, specIdx, targetLen, outData);
             break;
-        }
-        case SpectrumFormat::ShortInt16: {
-            const uint64_t byteOffset = static_cast<uint64_t>(specIdx) * targetLen * sizeof(uint16_t);
-            file.seekg(byteOffset, std::ios::beg);
-            uint16_t val = 0;
-            while (file.read(reinterpret_cast<char*>(&val), sizeof(val))) {
-                outData.push_back(static_cast<double>(val));
-                if (static_cast<int>(outData.size()) >= targetLen) break;
-            }
+        case SpectrumFormat::ShortInt16:
+            ReadBinaryBlock<uint16_t>(file, specIdx, targetLen, outData);
             break;
-        }
-        case SpectrumFormat::Float32: {
-            const uint64_t byteOffset = static_cast<uint64_t>(specIdx) * targetLen * sizeof(float);
-            file.seekg(byteOffset, std::ios::beg);
-            float val = 0.0f;
-            while (file.read(reinterpret_cast<char*>(&val), sizeof(val))) {
-                if (std::isnan(val) || std::isinf(val)) val = 0.0f;
-                outData.push_back(static_cast<double>(val));
-                if (static_cast<int>(outData.size()) >= targetLen) break;
-            }
+        case SpectrumFormat::Float32:
+            ReadBinaryBlock<float>(file, specIdx, targetLen, outData);
             break;
-        }
-        case SpectrumFormat::Double64: {
-            const uint64_t byteOffset = static_cast<uint64_t>(specIdx) * targetLen * sizeof(double);
-            file.seekg(byteOffset, std::ios::beg);
-            double val = 0.0;
-            while (file.read(reinterpret_cast<char*>(&val), sizeof(val))) {
-                if (std::isnan(val) || std::isinf(val)) val = 0.0;
-                outData.push_back(val);
-                if (static_cast<int>(outData.size()) >= targetLen) break;
-            }
+        case SpectrumFormat::Double64:
+            ReadBinaryBlock<double>(file, specIdx, targetLen, outData);
             break;
-        }
         case SpectrumFormat::Ascii:
         case SpectrumFormat::Auto: {
             file.close();

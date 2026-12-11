@@ -4,6 +4,9 @@
 #include <cmath>
 #include <algorithm>
 #include <iostream>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 
 #include "TH1F.h"
 #include "TF1.h"
@@ -12,6 +15,36 @@
 #include "Math/Minimizer.h"
 #include "Math/Factory.h"
 #include "Math/IFunction.h"
+
+namespace {
+// Per-stage wall-clock accounting for a batch pass (printed when NUTRACKN_RBR_TIMING is set)
+struct StageTimer {
+    using Clock = std::chrono::steady_clock;
+    double read{0}, snip{0}, align{0}, fit{0};
+    long nRead{0}, nFit{0};
+    Clock::time_point t0{Clock::now()};
+
+    static double since(Clock::time_point &t) {
+        const auto now = Clock::now();
+        const double dt = std::chrono::duration<double>(now - t).count();
+        t = now;
+        return dt;
+    }
+
+    void report(const char *pass) const {
+        const char *env = std::getenv("NUTRACKN_RBR_TIMING");
+        if (!env || !*env || *env == '0') return;
+        const double total = std::chrono::duration<double>(Clock::now() - t0).count();
+        const double other = total - read - snip - align - fit;
+        auto pct = [total](double x) { return total > 0.0 ? 100.0 * x / total : 0.0; };
+        std::fprintf(stderr,
+            "[RbR timing] %s: total %.2f s | read %.2f s (%.1f%%, %ld spectra) | SNIP %.2f s (%.1f%%) | "
+            "pre-align %.2f s (%.1f%%) | fit %.2f s (%.1f%%, %ld fits, %.1f ms/fit) | other %.2f s (%.1f%%)\n",
+            pass, total, read, pct(read), nRead, snip, pct(snip), align, pct(align),
+            fit, pct(fit), nFit, nFit > 0 ? 1000.0 * fit / nFit : 0.0, other, pct(other));
+    }
+};
+} // namespace
 
 RunByRunEngine::RunByRunEngine(QObject *parent)
     : QObject(parent)
@@ -753,10 +786,28 @@ private:
 // computeSnipContinuum: 1D SNIP Compton continuum extraction with Morhac LLS
 //==============================================================================
 std::vector<double> RunByRunEngine::computeSnipContinuum(const std::vector<double> &spectrum,
-                                                         int iterations)
+                                                         int iterations,
+                                                         int maxUsedChannel)
 {
-    const int n = static_cast<int>(spectrum.size());
-    if (n <= 4) return spectrum;
+    const int nFull = static_cast<int>(spectrum.size());
+    if (nFull <= 4) return spectrum;
+
+    // Restrict the work to [0, maxUsedChannel] plus the SNIP reach: channel i depends only on input
+    // within +-(3 pre-smoothing + m(m+1)/2 clipping + 2 post-smoothing) channels, so the continuum
+    // below maxUsedChannel is bit-identical to a full-spectrum computation.
+    if (maxUsedChannel >= 0) {
+        const int mReach = std::clamp(iterations, 4, 80);
+        const int reach = 3 + mReach * (mReach + 1) / 2 + 2 + 16;
+        const int nWork = std::min(nFull, maxUsedChannel + 1 + reach);
+        if (nWork < nFull) {
+            std::vector<double> head(spectrum.begin(), spectrum.begin() + nWork);
+            std::vector<double> out = computeSnipContinuum(head, iterations, -1);
+            out.resize(nFull);
+            for (int i = nWork; i < nFull; ++i) out[i] = std::max(0.0, spectrum[i]);
+            return out;
+        }
+    }
+    const int n = nFull;
 
     // 1. Pre-smooth with 3 passes of 3-point binomial filter so single-run zero/low-count Poisson dips
     //    do not pull the peak-clipping envelope artificially downward.
@@ -798,6 +849,27 @@ std::vector<double> RunByRunEngine::computeSnipContinuum(const std::vector<doubl
     // 5. Light post-smoothing so the continuum derivative is continuous across peak windows
     smoothSpectrumBinomial(bg, 2);
     return bg;
+}
+
+int RunByRunEngine::batchChannelLimit(const RunByRunConfig &config,
+                                      const std::vector<double> &centroidsA,
+                                      const std::vector<double> &centroidsB)
+{
+    // Covers: the gain pre-alignment range (1.25 * max centroid + 150), the bound fit's peak positions
+    // (p1 <= 2.0 and |p2| <= 1e-3 in its parameter limits, p0 within drift), and the anchor search windows.
+    const double disp = (config.nominalDispersion > 0.0) ? config.nominalDispersion : 1.0;
+    double maxC = 0.0, maxU = 0.0, maxWin = 0.0;
+    for (double c : centroidsA) maxC = std::max(maxC, c);
+    for (double c : centroidsB) maxC = std::max(maxC, c);
+    for (const auto &a : config.anchors) {
+        maxU = std::max(maxU, a.physicalEnergy / disp);
+        maxC = std::max(maxC, a.initialChannel);
+        maxWin = std::max(maxWin, std::max(a.searchWindowCh, 3.0 * a.expectedFwhmCh));
+    }
+    const double limit = 2.0 * std::max(maxC, maxU) + 1e-3 * maxU * maxU
+                       + 2.0 * std::max(0.0, config.maxAllowedDriftCh) + 4.0 * maxWin + 512.0;
+    if (!std::isfinite(limit) || limit >= 2.0e9) return -1;   // -1 = no limit
+    return static_cast<int>(std::ceil(limit));
 }
 
 double RunByRunEngine::evalSnipAt(const std::vector<double> &snipBg, double channelX)
@@ -1725,6 +1797,7 @@ void RunByRunEngine::runSingleRunPass()
     int overallFailureCount = 0;
     int processedSteps = 0;
     const int totalSteps = nDets * nRuns;
+    StageTimer timer;
 
     // OUTER LOOP: Detector d in [detectorStart .. detectorEnd]
     for (int detId = m_config.detectorStart; detId <= m_config.detectorEnd; ++detId) {
@@ -1776,12 +1849,16 @@ void RunByRunEngine::runSingleRunPass()
             // Load detector d spectrum for run r
             std::vector<double> runSpectrum;
             QString err;
-            if (!ReadSpectrumData(runPath.toStdString(),
-                                 m_config.spectrumFormat,
-                                 m_config.spectrumChannels,
-                                 detId,
-                                 runSpectrum,
-                                 &err) || runSpectrum.empty()) {
+            auto tStage = StageTimer::Clock::now();
+            const bool readOk = ReadSpectrumData(runPath.toStdString(),
+                                                 m_config.spectrumFormat,
+                                                 m_config.spectrumChannels,
+                                                 detId,
+                                                 runSpectrum,
+                                                 &err);
+            timer.read += StageTimer::since(tStage);
+            timer.nRead++;
+            if (!readOk || runSpectrum.empty()) {
                 res.status = RunCalibStatus::FileError;
                 res.failureReason = QString("Could not read spectrum from run file: %1").arg(err);
                 traj.runResults.push_back(res);
@@ -1793,11 +1870,13 @@ void RunByRunEngine::runSingleRunPass()
             }
 
             // Extract SNIP Compton continuum background & continuum-subtracted peak spectrum
-            std::vector<double> snipBg = computeSnipContinuum(runSpectrum, snipIters);
+            std::vector<double> snipBg = computeSnipContinuum(
+                runSpectrum, snipIters, batchChannelLimit(m_config, traj.lastValidCentroids, baseCentroids));
             std::vector<double> currPeakSpectrum(runSpectrum.size(), 0.0);
             for (size_t c = 0; c < runSpectrum.size(); ++c) {
                 currPeakSpectrum[c] = std::max(0.0, runSpectrum[c] - snipBg[c]);
             }
+            timer.snip += StageTimer::since(tStage);
 
             // Whole-spectrum cross-correlation gain/shift pre-alignment against previous valid run (Xtrackn gainfit)
             std::vector<double> expectedCentroids = traj.lastValidCentroids;
@@ -1808,6 +1887,7 @@ void RunByRunEngine::runSingleRunPass()
                                 m_config.maxAllowedDriftCh,
                                 expectedCentroids);
             }
+            timer.align += StageTimer::since(tStage);
 
             // Simultaneous coupled multi-peak spectrum fit (Xtrackn boundfit + CERN ROOT Minimizer + SNIP Continuum)
             const bool calibSuccess = fitSpectrumBound(runSpectrum,
@@ -1820,6 +1900,8 @@ void RunByRunEngine::runSingleRunPass()
                                                        m_config.maxAllowedChi2NDF,
                                                        res,
                                                        &snipBg);
+            timer.fit += StageTimer::since(tStage);
+            timer.nFit++;
 
             if (calibSuccess) {
                 res.status = RunCalibStatus::Success;
@@ -1854,6 +1936,7 @@ void RunByRunEngine::runSingleRunPass()
         m_trajectories.push_back(traj);
     }
 
+    timer.report("Pass 1 (single-run)");
     const bool wasCancelled = m_stopRequested.load();
     emit batchFinished(wasCancelled, overallSuccessCount, overallFailureCount);
 }
@@ -1895,6 +1978,7 @@ void RunByRunEngine::runChunkedPass()
     const int snipIters = std::clamp(
         static_cast<int>(std::round(4.0 * (sumExpFwhm / static_cast<double>(m_config.anchors.size())))),
         20, 60);
+    StageTimer timer;
 
     // OUTER LOOP: Detector d in [detectorStart .. detectorEnd]
     for (int detId = m_config.detectorStart; detId <= m_config.detectorEnd; ++detId) {
@@ -1937,6 +2021,15 @@ void RunByRunEngine::runChunkedPass()
             traj.rawRunResults = pass1Traj->runResults;
         }
         traj.lastValidCentroids = pass1Traj->lastValidCentroids;
+
+        // SNIP range limit: chunk seeds come from any successful Pass 1 run of this detector
+        std::vector<double> pass1Centroids = pass1Traj->lastValidCentroids;
+        for (const auto &p1 : pass1Traj->runResults) {
+            for (const auto &fa : p1.fittedAnchors) {
+                if (fa.isValid && std::isfinite(fa.centroidCh)) pass1Centroids.push_back(fa.centroidCh);
+            }
+        }
+        const int chunkSnipLimit = batchChannelLimit(m_config, pass1Centroids, baseCentroids);
 
         // Step 1: Identify jump boundaries across consecutive valid runs in Pass 1
         std::vector<bool> isJumpBefore(nRuns, false);
@@ -2012,6 +2105,7 @@ void RunByRunEngine::runChunkedPass()
                 chunk.centerRunIndex = sumR / static_cast<double>(chunk.runIndices.size());
 
                 // Sum raw spectra for runs in chunk (guaranteed to be successful fits only)
+                auto tStage = StageTimer::Clock::now();
                 std::vector<double> chunkSpec(m_config.spectrumChannels, 0.0);
                 int validRawReadCount = 0;
                 for (int cr : chunk.runIndices) {
@@ -2029,11 +2123,14 @@ void RunByRunEngine::runChunkedPass()
                         }
                         validRawReadCount++;
                     }
+                    timer.nRead++;
                 }
+                timer.read += StageTimer::since(tStage);
 
                 if (validRawReadCount > 0) {
                     // Compute SNIP continuum for chunk
-                    auto snipBg = computeSnipContinuum(chunkSpec, snipIters);
+                    auto snipBg = computeSnipContinuum(chunkSpec, snipIters, chunkSnipLimit);
+                    timer.snip += StageTimer::since(tStage);
 
                     // Find closest successful Pass 1 run within chunk (or segment) to seed expectedCentroids
                     int bestRefR = -1;
@@ -2096,6 +2193,8 @@ void RunByRunEngine::runChunkedPass()
                                                         chunkChi2Limit,
                                                         cRes,
                                                         &snipBg);
+                    timer.fit += StageTimer::since(tStage);
+                    timer.nFit++;
                     if (calOk) {
                         cRes.status = RunCalibStatus::Success;
                         chunk.fitRes = cRes;
@@ -2292,6 +2391,7 @@ void RunByRunEngine::runChunkedPass()
         emit detectorFinished(detId, detSuccess, detFail);
     }
 
+    timer.report("Pass 2 (chunked)");
     const bool wasCancelled = m_stopRequested.load();
     emit batchFinished(wasCancelled, overallSuccessCount, overallFailureCount);
 }
