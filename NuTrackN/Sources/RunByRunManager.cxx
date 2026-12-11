@@ -2160,6 +2160,15 @@ void RunByRunManager::onCancelCalibrationClicked()
 
 void RunByRunManager::onDetectorStarted(int detId, int totalDetectors)
 {
+    if (m_engine && m_engine->isStopRequested()) return;
+    const int nThreads = m_engine ? m_engine->activeThreadCount() : 1;
+    if (nThreads > 1) {
+        // Detectors run in parallel: only announce the batch once, before the first progress update
+        if (m_progressBar->value() == 0) {
+            m_lblStatusText->setText(tr("Processing %1 detectors in parallel on %2 threads...").arg(totalDetectors).arg(nThreads));
+        }
+        return;
+    }
     m_lblStatusText->setText(tr("Processing Detector #%1 of %2 through all runs...").arg(detId).arg(totalDetectors));
 }
 
@@ -2246,7 +2255,11 @@ void RunByRunManager::onDetectorFinished(int detId, int successCount, int failur
 
 void RunByRunManager::onProgressUpdated(int percent, const QString &statusText)
 {
+    // With parallel detectors, updates can arrive slightly out of order: never move the bar backwards
+    // (it is reset to 0 when a pass starts), and keep "Cancelling..." visible while workers wind down.
+    if (percent < m_progressBar->value()) return;
     m_progressBar->setValue(percent);
+    if (m_engine && m_engine->isStopRequested()) return;
     m_lblStatusText->setText(statusText);
 }
 

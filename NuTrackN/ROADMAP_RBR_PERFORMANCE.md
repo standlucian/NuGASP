@@ -41,29 +41,42 @@ Facts already established (no need to re-check):
 - Qt Concurrent is not linked — use `std::thread`, no build-system change.
 
 Steps:
-1. **ROOT thread safety.** `ROOT::EnableThreadSafety()` in `main()` before any ROOT object. In
-   `RunByRunEngine::run()` create one Minuit2 minimizer on the calling thread first (pre-loads the plugin);
-   if Minuit2 is unavailable, run with one thread.
-2. **Refactor, no threads (separate commit).** Extract `processDetectorSingle(detId, ctx)` and
-   `processDetectorChunked(detId, ctx)` returning `DetectorTrajectory`; shared read-only inputs in a context
-   struct; totals/progress in `std::atomic<int>`. Verify bit-identical with `rbr_bench` before moving on.
-3. **Worker pool.** `nThreads = min(QThread::idealThreadCount(), nDets)` with an override (env var) to force
-   1. Atomic next-detector counter; results into pre-sized slots by detector index + a "started" flag;
-   compact in detector order at the end. Cancel: running detectors keep partial results, unstarted ones are
-   omitted (as today, but several detectors may be partial). Signals emitted from workers are queued
-   automatically; `batchFinished` once after join.
-4. **GUI text.** Status becomes aggregate ("Aligning N detectors in parallel — k / total spectra");
-   progress from the atomic counter. Check double-click refit during a running batch.
-5. **Verify.** 1-thread vs N-thread dumps must be byte-identical (results are order-independent); also vs
-   the v2.1.7 reference. Test cancel mid-batch, refit during batch. Report 1 vs N timings. The timers'
-   `StageTimer` is per pass — make it per-thread and sum, or report wall time only.
+1. ✅ **ROOT thread safety** (done, after v2.1.7). `ROOT::EnableThreadSafety()` in `main()` before
+   `TApplication`; `RunByRunEngine::run()` creates one Minuit2 minimizer first (pre-loads the plugin) and
+   sets `m_minuit2Available` — Step 3 must use one thread when it is false.
+2. ✅ **Refactor, no threads** (done). `processDetectorSingle` / `processDetectorChunked(detId, ctx, cnt, tm)`
+   return a `DetectorTrajectory`; read-only inputs in `PassContext` (`makePassContext()`), totals in
+   `PassCounters` (atomics), timings in a per-detector `StageTotals` summed by the caller. Verified
+   byte-identical to v2.1.7 (5 configurations) and identical signal tallies (counts, order hashes,
+   progress, batch totals).
+3. ✅ **Worker pool** (done). `runDetectors()` runs `processDetector*` on `workerCount()` threads
+   (`QThread::idealThreadCount()`, capped at the detector count; 1 if Minuit2 is unavailable;
+   `NUTRACKN_RBR_THREADS=n` overrides). The engine thread works too; results go into per-detector slots and
+   are compacted in detector order; cancel skips unstarted detectors. G0 both passes: **12.6 s → 1.4 s**
+   on 20 threads. Verified: byte-identical to the reference for 1/2/3/7/20/25/40 threads, 6 repeats and 5
+   configurations; signal counts/totals identical (Pass 2 `progressHash` legitimately differs: some steps
+   advance the counter without a progress signal); cancel at 1/300/1200/2300 runs with 1 and 20 threads —
+   no crash, every partial trajectory is an exact prefix of the full one (`RBR_BENCH_CANCEL_AFTER=N`).
+4. ✅ **GUI text** (done). With more than one thread the engine sends one aggregate status line
+   ("Aligning 25 detectors on 20 threads: k / 2325 spectra"); one thread keeps the per-detector text.
+   `onProgressUpdated` never moves the bar backwards and leaves "Cancelling..." in place after Cancel;
+   `onDetectorStarted` no longer overwrites the status while detectors run in parallel.
+   **Bug fixed on the way (present since before v2.1.7):** Pass 2 after a cancelled Pass 1 read past the end
+   of a partial Pass 1 trajectory and crashed (reproduced with the v2.1.7 engine). Runs Pass 1 never
+   reached now become INTERVENE with "Not processed in Pass 1 (calibration was cancelled)".
+5. ✅ **Verify** (done, headless). `tools/rbr_bench/gui_test` drives the real dialog on a real
+   `QMainCanvas`: full Pass 1 on 20 threads (grid = headless reference, bar monotonic, aggregate text,
+   178 GUI-thread `TH1` refits during the batch all identical), Pass 2 with the intervention dialog opened
+   mid-batch, cancel at ~30 % then Pass 2 on 20 partial detectors, single-thread text. All passed.
+   **Still to do by hand:** one run in the real app with a display (look and feel of the live grid/status).
 
 ## Smaller items noticed along the way
 
-- **Locale and number parsing:** `QApplication` sets the C locale from the environment (Romanian = decimal
-  comma), so `atof`/`strtod`/`std::stod` on "3.5" return 3. Audit NuTrackN for these calls on user/file
-  input; use `QString::toDouble`/`QLocale::c()` or `std::from_chars`. (Found via the bench driver, not yet
-  checked in the app.)
+- **Locale and number parsing — checked, no issue in the app.** `QApplication` sets the C locale from the
+  environment (Romanian = decimal comma), which makes `atof("3.5") == 3`; `main.cxx` resets
+  `LC_NUMERIC` to "C" right after creating the application, nothing changes it back, and iostreams are
+  unaffected. Any new program that creates a `QApplication`/`QCoreApplication` (like `rbr_bench`) must do
+  the same reset.
 - After threading, the remaining single-thread cost is the fit itself (~4 ms, three Minuit2 passes per
   spectrum); profiling `CoupledBoundFCN::DoEval` would be the next lever if ever needed.
 - G1 run series has a different gain (strongest peak ~ch 1831) — not usable with `peaks.dat` at 1 keV/ch.
@@ -94,6 +107,11 @@ git show v2.1.7:NuTrackN/Include/RunByRunEngine.h   > $R/inc/RunByRunEngine.h
 /tmp/rbr_ref/rbr_bench seqRuns G0 peaks.dat /tmp/old.txt 3.5 0
 cmp /tmp/old.txt /tmp/new.txt && echo IDENTICAL
 ```
+
+`rbr_bench` also prints a signal tally per pass (counts of each engine signal, order-sensitive hashes,
+progress monotonicity, `batchFinished` totals) — compare those lines too. A reference build must compile
+`rbr_bench.cxx` against the reference header (class layout may differ) and link the reference engine's
+own moc output (`moc RunByRunEngine.h`) instead of `moc_RunByRunEngine.o`.
 
 Run comparisons for several configurations (`3.5 0`, `3.5 1`, `5 0`, `8 0`, `12 0`). Timings are noisy
 (±30 %); compare old/new back to back, each alone on the machine.

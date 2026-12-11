@@ -206,11 +206,14 @@ if [ -d "${ROOTSYS}/lib" ]; then
     echo "    Bundling essential CERN ROOT libraries and Cling dictionaries..."
     ROOT_ESSENTIAL_MODULES=(
         Core Cling RIO Thread Imt Rint
-        MathCore Matrix Minuit Fumili Physics
+        MathCore Matrix Minuit Minuit2 Fumili Physics
         Hist HistPainter Spectrum SpectrumPainter
         Graf Graf3d Gpad Postscript ASImage ASImageGui
         GX11 GX11TTF Gui Ged FitPanel Tree Net
     )
+    # Minuit2 is loaded at run time through ROOT's plugin manager (not a link dependency), so it must be
+    # listed here; without it every fit silently falls back to TMinuit, which also forces the Run-by-Run
+    # engine onto a single thread.
     for mod in "${ROOT_ESSENTIAL_MODULES[@]}"; do
         cp -a "${ROOTSYS}/lib/lib${mod}.so"* "${APPDIR}/usr/lib/" 2>/dev/null || true
     done

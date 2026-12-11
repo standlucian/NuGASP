@@ -9,6 +9,7 @@
 
 #include "Design.h"
 #include "TApplication.h"
+#include "TROOT.h"
 #include "canvas.h"
 
 class NuApplication : public QApplication {
@@ -56,6 +57,10 @@ int main(int argc, char **argv) {
   if (qEnvironmentVariableIsEmpty("QT_XCB_GL_INTEGRATION")) {
     qputenv("QT_XCB_GL_INTEGRATION", "none");
   }
+
+  // Make ROOT's global state (gROOT lists, plugin manager, gDirectory) safe for the Run-by-Run
+  // worker threads; must happen before any ROOT object is created.
+  ROOT::EnableThreadSafety();
 
   // Initialize CERN ROOT application environment embedded within Qt
   TApplication rootapp("NuTrackN", &argc, argv);

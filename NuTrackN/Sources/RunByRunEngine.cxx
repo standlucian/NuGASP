@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <thread>
+#include <QThread>
 
 #include "TH1F.h"
 #include "TF1.h"
@@ -17,34 +20,35 @@
 #include "Math/IFunction.h"
 
 namespace {
-// Per-stage wall-clock accounting for a batch pass (printed when NUTRACKN_RBR_TIMING is set)
+// Wall-clock helper for the per-stage timing (NUTRACKN_RBR_TIMING)
 struct StageTimer {
     using Clock = std::chrono::steady_clock;
-    double read{0}, snip{0}, align{0}, fit{0};
-    long nRead{0}, nFit{0};
-    Clock::time_point t0{Clock::now()};
-
     static double since(Clock::time_point &t) {
         const auto now = Clock::now();
         const double dt = std::chrono::duration<double>(now - t).count();
         t = now;
         return dt;
     }
-
-    void report(const char *pass) const {
-        const char *env = std::getenv("NUTRACKN_RBR_TIMING");
-        if (!env || !*env || *env == '0') return;
-        const double total = std::chrono::duration<double>(Clock::now() - t0).count();
-        const double other = total - read - snip - align - fit;
-        auto pct = [total](double x) { return total > 0.0 ? 100.0 * x / total : 0.0; };
-        std::fprintf(stderr,
-            "[RbR timing] %s: total %.2f s | read %.2f s (%.1f%%, %ld spectra) | SNIP %.2f s (%.1f%%) | "
-            "pre-align %.2f s (%.1f%%) | fit %.2f s (%.1f%%, %ld fits, %.1f ms/fit) | other %.2f s (%.1f%%)\n",
-            pass, total, read, pct(read), nRead, snip, pct(snip), align, pct(align),
-            fit, pct(fit), nFit, nFit > 0 ? 1000.0 * fit / nFit : 0.0, other, pct(other));
+    static double elapsed(Clock::time_point t0) {
+        return std::chrono::duration<double>(Clock::now() - t0).count();
     }
 };
 } // namespace
+
+void RunByRunEngine::reportTiming(const char *pass, const StageTotals &t, double wall, int nThreads)
+{
+    const char *env = std::getenv("NUTRACKN_RBR_TIMING");
+    if (!env || !*env || *env == '0') return;
+    // Stage times are summed over all worker threads (thread-time); percentages are of their sum.
+    const double busy = t.read + t.snip + t.align + t.fit;
+    auto pct = [busy](double x) { return busy > 0.0 ? 100.0 * x / busy : 0.0; };
+    std::fprintf(stderr,
+        "[RbR timing] %s: wall %.2f s on %d thread(s) | thread-time: read %.2f s (%.1f%%, %ld spectra) | "
+        "SNIP %.2f s (%.1f%%) | pre-align %.2f s (%.1f%%) | fit %.2f s (%.1f%%, %ld fits, %.1f ms/fit)\n",
+        pass, wall, nThreads, t.read, pct(t.read), t.nRead, t.snip, pct(t.snip), t.align, pct(t.align),
+        t.fit, pct(t.fit), t.nFit, t.nFit > 0 ? 1000.0 * t.fit / t.nFit : 0.0);
+}
+
 
 RunByRunEngine::RunByRunEngine(QObject *parent)
     : QObject(parent)
@@ -1767,13 +1771,108 @@ void RunByRunEngine::setChunkedMode(bool enabled, int chunkSize, double jumpCuto
 //==============================================================================
 // run: Dispatches to either single-run pass or chunked pass
 //==============================================================================
+RunByRunEngine::PassContext RunByRunEngine::makePassContext() const
+{
+    PassContext ctx;
+    ctx.nRuns = static_cast<int>(m_config.runFilePaths.size());
+    ctx.nDets = m_config.detectorEnd - m_config.detectorStart + 1;
+    ctx.totalSteps = ctx.nDets * ctx.nRuns;
+    ctx.dispersion = (m_config.nominalDispersion > 0.0) ? m_config.nominalDispersion : 1.0;
+
+    // Base centroids for all anchors: initialChannel or physicalEnergy / dispersion
+    double sumExpFwhm = 0.0;
+    for (const auto &anchorDef : m_config.anchors) {
+        const double guessCh = (anchorDef.initialChannel > 0.0)
+            ? anchorDef.initialChannel
+            : (anchorDef.physicalEnergy / ctx.dispersion);
+        ctx.baseCentroids.push_back(guessCh);
+        sumExpFwhm += std::max(1.5, anchorDef.expectedFwhmCh);
+    }
+    if (!m_config.anchors.empty()) {
+        ctx.snipIters = std::clamp(
+            static_cast<int>(std::round(4.0 * (sumExpFwhm / static_cast<double>(m_config.anchors.size())))),
+            20, 60);
+    }
+
+    ctx.chunkSize = std::max(2, m_chunkSize);
+    ctx.jumpCut = (m_jumpCutoff > 0.0) ? m_jumpCutoff : 0.00035;
+    ctx.chunkChi2Limit = (m_chunkMaxChi2NDF > 0.0) ? m_chunkMaxChi2NDF : 25.0;
+    return ctx;
+}
+
 void RunByRunEngine::run()
 {
+    // Load the Minuit2 plugin here, once, before any fit: plugin loading goes through ROOT's global
+    // plugin manager. Without Minuit2 the fits fall back to TMinuit (global gMinuit), which is not
+    // thread-safe, so the batch must then stay on one thread.
+    {
+        std::unique_ptr<ROOT::Math::Minimizer> warm(ROOT::Math::Factory::CreateMinimizer("Minuit2", "Migrad"));
+        m_minuit2Available = static_cast<bool>(warm);
+    }
+
     if (m_isChunkedRun) {
         runChunkedPass();
     } else {
         runSingleRunPass();
     }
+}
+
+//==============================================================================
+// Detector worker pool
+//==============================================================================
+int RunByRunEngine::workerCount(int nDets) const
+{
+    if (!m_minuit2Available) return 1;   // TMinuit fallback uses the global gMinuit
+    int n = QThread::idealThreadCount();
+    if (const char *env = std::getenv("NUTRACKN_RBR_THREADS")) {
+        const int forced = std::atoi(env);
+        if (forced > 0) n = forced;
+    }
+    return std::clamp(n, 1, std::max(1, nDets));
+}
+
+int RunByRunEngine::runDetectors(DetectorFn fn, const PassContext &ctx, PassCounters &cnt, StageTotals &total)
+{
+    const int nDets = ctx.nDets;
+    const int nThreads = workerCount(nDets);
+    m_activeThreads.store(nThreads);
+
+    std::vector<DetectorTrajectory> detResults(nDets);
+    std::vector<char> started(nDets, 0);    // Each index is written by exactly one worker, read after join
+    std::atomic<int> nextDet{0};
+    std::mutex totalsMutex;
+
+    auto worker = [&]() {
+        for (;;) {
+            if (m_stopRequested.load()) return;
+            const int i = nextDet.fetch_add(1);
+            if (i >= nDets) return;
+            started[i] = 1;
+            StageTotals tm;
+            try {
+                detResults[i] = (this->*fn)(m_config.detectorStart + i, ctx, cnt, tm);
+            } catch (const std::exception &e) {
+                std::fprintf(stderr, "[RbR] Detector %d aborted: %s\n", m_config.detectorStart + i, e.what());
+                detResults[i] = DetectorTrajectory{};
+                detResults[i].detectorId = m_config.detectorStart + i;
+            }
+            std::lock_guard<std::mutex> lock(totalsMutex);
+            total.read += tm.read; total.snip += tm.snip; total.align += tm.align; total.fit += tm.fit;
+            total.nRead += tm.nRead; total.nFit += tm.nFit;
+        }
+    };
+
+    // nThreads - 1 extra threads; the calling (engine) thread works too
+    std::vector<std::thread> pool;
+    pool.reserve(nThreads - 1);
+    for (int t = 1; t < nThreads; ++t) pool.emplace_back(worker);
+    worker();
+    for (auto &th : pool) th.join();
+
+    for (int i = 0; i < nDets; ++i) {
+        if (started[i]) m_trajectories.push_back(std::move(detResults[i]));
+    }
+    return nThreads;
 }
 
 //==============================================================================
@@ -1784,161 +1883,158 @@ void RunByRunEngine::runSingleRunPass()
     m_stopRequested.store(false);
     m_trajectories.clear();
 
-    const int nRuns = static_cast<int>(m_config.runFilePaths.size());
-    const int nDets = m_config.detectorEnd - m_config.detectorStart + 1;
-    if (nRuns <= 0 || nDets <= 0 || m_config.anchors.empty()) {
+    const PassContext ctx = makePassContext();
+    if (ctx.nRuns <= 0 || ctx.nDets <= 0 || m_config.anchors.empty()) {
         emit batchFinished(false, 0, 0);
         return;
     }
 
-    const double dispersion = (m_config.nominalDispersion > 0.0) ? m_config.nominalDispersion : 1.0;
+    PassCounters cnt;
+    StageTotals total;
+    const auto t0 = StageTimer::Clock::now();
+    const int nThreads = runDetectors(&RunByRunEngine::processDetectorSingle, ctx, cnt, total);
+    reportTiming("Pass 1 (single-run)", total, StageTimer::elapsed(t0), nThreads);
+    const bool wasCancelled = m_stopRequested.load();
+    emit batchFinished(wasCancelled, cnt.success.load(), cnt.failure.load());
+}
 
-    int overallSuccessCount = 0;
-    int overallFailureCount = 0;
-    int processedSteps = 0;
-    const int totalSteps = nDets * nRuns;
-    StageTimer timer;
+//==============================================================================
+// processDetectorSingle: Pass 1 trajectory tracking of one detector through all runs.
+// Reads only m_config and ctx; safe to run for different detectors concurrently.
+//==============================================================================
+DetectorTrajectory RunByRunEngine::processDetectorSingle(int detId, const PassContext &ctx,
+                                                         PassCounters &cnt, StageTotals &tm)
+{
+    const int nRuns = ctx.nRuns;
+    const int totalSteps = ctx.totalSteps;
+    const double dispersion = ctx.dispersion;
+    const std::vector<double> &baseCentroids = ctx.baseCentroids;
+    const int snipIters = ctx.snipIters;
 
-    // OUTER LOOP: Detector d in [detectorStart .. detectorEnd]
-    for (int detId = m_config.detectorStart; detId <= m_config.detectorEnd; ++detId) {
+    emit detectorStarted(detId, ctx.nDets);
+
+    DetectorTrajectory traj;
+    traj.detectorId = detId;
+    traj.lastValidCentroids = baseCentroids;
+    std::vector<double> lastValidPeakSpectrum;
+
+    // 2. INNER LOOP: Run r in [0 .. nRuns - 1]
+    for (int rIdx = 0; rIdx < nRuns; ++rIdx) {
         if (m_stopRequested.load()) break;
 
-        emit detectorStarted(detId, nDets);
+        const QString runPath = m_config.runFilePaths[rIdx];
+        QFileInfo runInfo(runPath);
 
-        DetectorTrajectory traj;
-        traj.detectorId = detId;
-
-        // Initialize base centroids for all anchors: initialChannel or physicalEnergy / dispersion
-        std::vector<double> baseCentroids;
-        double sumExpFwhm = 0.0;
-        for (const auto &anchorDef : m_config.anchors) {
-            double guessCh = (anchorDef.initialChannel > 0.0)
-                ? anchorDef.initialChannel
-                : (anchorDef.physicalEnergy / dispersion);
-            baseCentroids.push_back(guessCh);
-            sumExpFwhm += std::max(1.5, anchorDef.expectedFwhmCh);
+        int runNum = rIdx + 1;
+        int lastDot = runInfo.fileName().lastIndexOf('.');
+        if (lastDot > 0) {
+            bool ok = false;
+            int parsed = runInfo.fileName().mid(lastDot + 1).toInt(&ok);
+            if (ok) runNum = parsed;
         }
-        traj.lastValidCentroids = baseCentroids;
-        const int snipIters = std::clamp(
-            static_cast<int>(std::round(4.0 * (sumExpFwhm / static_cast<double>(m_config.anchors.size())))),
-            20, 60);
-        std::vector<double> lastValidPeakSpectrum;
 
-        // 2. INNER LOOP: Run r in [0 .. nRuns - 1]
-        for (int rIdx = 0; rIdx < nRuns; ++rIdx) {
-            if (m_stopRequested.load()) break;
+        RunCalibResult res;
+        res.runNumber = runNum;
+        res.runFileName = runInfo.fileName();
+        res.fullFilePath = runPath;
+        res.detectorId = detId;
+        res.nominalGain = dispersion;
 
-            const QString runPath = m_config.runFilePaths[rIdx];
-            QFileInfo runInfo(runPath);
-
-            int runNum = rIdx + 1;
-            int lastDot = runInfo.fileName().lastIndexOf('.');
-            if (lastDot > 0) {
-                bool ok = false;
-                int parsed = runInfo.fileName().mid(lastDot + 1).toInt(&ok);
-                if (ok) runNum = parsed;
-            }
-
-            RunCalibResult res;
-            res.runNumber = runNum;
-            res.runFileName = runInfo.fileName();
-            res.fullFilePath = runPath;
-            res.detectorId = detId;
-            res.nominalGain = dispersion;
-
-            // Load detector d spectrum for run r
-            std::vector<double> runSpectrum;
-            QString err;
-            auto tStage = StageTimer::Clock::now();
-            const bool readOk = ReadSpectrumData(runPath.toStdString(),
-                                                 m_config.spectrumFormat,
-                                                 m_config.spectrumChannels,
-                                                 detId,
-                                                 runSpectrum,
-                                                 &err);
-            timer.read += StageTimer::since(tStage);
-            timer.nRead++;
-            if (!readOk || runSpectrum.empty()) {
-                res.status = RunCalibStatus::FileError;
-                res.failureReason = QString("Could not read spectrum from run file: %1").arg(err);
-                traj.runResults.push_back(res);
-                traj.failureCount++;
-                overallFailureCount++;
-                processedSteps++;
-                emit runProcessed(detId, rIdx, nRuns, res);
-                continue;
-            }
-
-            // Extract SNIP Compton continuum background & continuum-subtracted peak spectrum
-            std::vector<double> snipBg = computeSnipContinuum(
-                runSpectrum, snipIters, batchChannelLimit(m_config, traj.lastValidCentroids, baseCentroids));
-            std::vector<double> currPeakSpectrum(runSpectrum.size(), 0.0);
-            for (size_t c = 0; c < runSpectrum.size(); ++c) {
-                currPeakSpectrum[c] = std::max(0.0, runSpectrum[c] - snipBg[c]);
-            }
-            timer.snip += StageTimer::since(tStage);
-
-            // Whole-spectrum cross-correlation gain/shift pre-alignment against previous valid run (Xtrackn gainfit)
-            std::vector<double> expectedCentroids = traj.lastValidCentroids;
-            if (!lastValidPeakSpectrum.empty()) {
-                preAlignGainFit(lastValidPeakSpectrum,
-                                currPeakSpectrum,
-                                traj.lastValidCentroids,
-                                m_config.maxAllowedDriftCh,
-                                expectedCentroids);
-            }
-            timer.align += StageTimer::since(tStage);
-
-            // Simultaneous coupled multi-peak spectrum fit (Xtrackn boundfit + CERN ROOT Minimizer + SNIP Continuum)
-            const bool calibSuccess = fitSpectrumBound(runSpectrum,
-                                                       m_config.anchors,
-                                                       expectedCentroids,
-                                                       baseCentroids,
-                                                       m_config.useQuadratic,
-                                                       dispersion,
-                                                       m_config.maxAllowedDriftCh,
-                                                       m_config.maxAllowedChi2NDF,
-                                                       res,
-                                                       &snipBg);
-            timer.fit += StageTimer::since(tStage);
-            timer.nFit++;
-
-            if (calibSuccess) {
-                res.status = RunCalibStatus::Success;
-                res.isFallbackFromPrevious = false;
-                // Update moving anchor centroids and reference peak spectrum from the converged valid run
-                for (size_t aIdx = 0; aIdx < res.fittedAnchors.size() && aIdx < traj.lastValidCentroids.size(); ++aIdx) {
-                    if (res.fittedAnchors[aIdx].isValid && res.fittedAnchors[aIdx].centroidCh > 0.0) {
-                        traj.lastValidCentroids[aIdx] = res.fittedAnchors[aIdx].centroidCh;
-                    }
-                }
-                lastValidPeakSpectrum.swap(currPeakSpectrum);
-                traj.runResults.push_back(res);
-                traj.successCount++;
-                overallSuccessCount++;
-            } else {
-                res.isFallbackFromPrevious = false;
-                traj.runResults.push_back(res);
-                traj.failureCount++;
-                overallFailureCount++;
-            }
-
-            processedSteps++;
-            const int overallPct = (processedSteps * 100) / std::max(1, totalSteps);
+        // Load detector d spectrum for run r
+        std::vector<double> runSpectrum;
+        QString err;
+        auto tStage = StageTimer::Clock::now();
+        const bool readOk = ReadSpectrumData(runPath.toStdString(),
+                                             m_config.spectrumFormat,
+                                             m_config.spectrumChannels,
+                                             detId,
+                                             runSpectrum,
+                                             &err);
+        tm.read += StageTimer::since(tStage);
+        tm.nRead++;
+        if (!readOk || runSpectrum.empty()) {
+            res.status = RunCalibStatus::FileError;
+            res.failureReason = QString("Could not read spectrum from run file: %1").arg(err);
+            traj.runResults.push_back(res);
+            traj.failureCount++;
+            cnt.failure++;
+            ++cnt.steps;
             emit runProcessed(detId, rIdx, nRuns, res);
+            continue;
+        }
+
+        // Extract SNIP Compton continuum background & continuum-subtracted peak spectrum
+        std::vector<double> snipBg = computeSnipContinuum(
+            runSpectrum, snipIters, batchChannelLimit(m_config, traj.lastValidCentroids, baseCentroids));
+        std::vector<double> currPeakSpectrum(runSpectrum.size(), 0.0);
+        for (size_t c = 0; c < runSpectrum.size(); ++c) {
+            currPeakSpectrum[c] = std::max(0.0, runSpectrum[c] - snipBg[c]);
+        }
+        tm.snip += StageTimer::since(tStage);
+
+        // Whole-spectrum cross-correlation gain/shift pre-alignment against previous valid run (Xtrackn gainfit)
+        std::vector<double> expectedCentroids = traj.lastValidCentroids;
+        if (!lastValidPeakSpectrum.empty()) {
+            preAlignGainFit(lastValidPeakSpectrum,
+                            currPeakSpectrum,
+                            traj.lastValidCentroids,
+                            m_config.maxAllowedDriftCh,
+                            expectedCentroids);
+        }
+        tm.align += StageTimer::since(tStage);
+
+        // Simultaneous coupled multi-peak spectrum fit (Xtrackn boundfit + CERN ROOT Minimizer + SNIP Continuum)
+        const bool calibSuccess = fitSpectrumBound(runSpectrum,
+                                                   m_config.anchors,
+                                                   expectedCentroids,
+                                                   baseCentroids,
+                                                   m_config.useQuadratic,
+                                                   dispersion,
+                                                   m_config.maxAllowedDriftCh,
+                                                   m_config.maxAllowedChi2NDF,
+                                                   res,
+                                                   &snipBg);
+        tm.fit += StageTimer::since(tStage);
+        tm.nFit++;
+
+        if (calibSuccess) {
+            res.status = RunCalibStatus::Success;
+            res.isFallbackFromPrevious = false;
+            // Update moving anchor centroids and reference peak spectrum from the converged valid run
+            for (size_t aIdx = 0; aIdx < res.fittedAnchors.size() && aIdx < traj.lastValidCentroids.size(); ++aIdx) {
+                if (res.fittedAnchors[aIdx].isValid && res.fittedAnchors[aIdx].centroidCh > 0.0) {
+                    traj.lastValidCentroids[aIdx] = res.fittedAnchors[aIdx].centroidCh;
+                }
+            }
+            lastValidPeakSpectrum.swap(currPeakSpectrum);
+            traj.runResults.push_back(res);
+            traj.successCount++;
+            cnt.success++;
+        } else {
+            res.isFallbackFromPrevious = false;
+            traj.runResults.push_back(res);
+            traj.failureCount++;
+            cnt.failure++;
+        }
+
+        const int doneSteps = ++cnt.steps;
+        const int overallPct = (doneSteps * 100) / std::max(1, totalSteps);
+        emit runProcessed(detId, rIdx, nRuns, res);
+        const int nThreads = m_activeThreads.load();
+        if (nThreads > 1) {
+            emit progressUpdated(overallPct, QString("Aligning %1 detectors on %2 threads: %3 / %4 spectra (%5 keV/ch)")
+                                                 .arg(ctx.nDets).arg(nThreads).arg(doneSteps).arg(totalSteps)
+                                                 .arg(dispersion, 0, 'f', 1));
+        } else {
             emit progressUpdated(overallPct, QString("Aligning Detector #%1: Run %2 of %3 (%4, %5 keV/ch)")
                                                  .arg(detId).arg(rIdx + 1).arg(nRuns).arg(runInfo.fileName())
                                                  .arg(dispersion, 0, 'f', 1));
         }
-
-        traj.rawRunResults = traj.runResults;
-        emit detectorFinished(detId, traj.successCount, traj.failureCount);
-        m_trajectories.push_back(traj);
     }
 
-    timer.report("Pass 1 (single-run)");
-    const bool wasCancelled = m_stopRequested.load();
-    emit batchFinished(wasCancelled, overallSuccessCount, overallFailureCount);
+    traj.rawRunResults = traj.runResults;
+    emit detectorFinished(detId, traj.successCount, traj.failureCount);
+    return traj;
 }
 
 //==============================================================================
@@ -1949,449 +2045,454 @@ void RunByRunEngine::runChunkedPass()
     m_stopRequested.store(false);
     m_trajectories.clear();
 
-    const int nRuns = static_cast<int>(m_config.runFilePaths.size());
-    const int nDets = m_config.detectorEnd - m_config.detectorStart + 1;
-    if (nRuns <= 0 || nDets <= 0 || m_config.anchors.empty() || m_pass1Trajectories.empty()) {
+    const PassContext ctx = makePassContext();
+    if (ctx.nRuns <= 0 || ctx.nDets <= 0 || m_config.anchors.empty() || m_pass1Trajectories.empty()) {
         emit batchFinished(false, 0, 0);
         return;
     }
 
-    const double dispersion = (m_config.nominalDispersion > 0.0) ? m_config.nominalDispersion : 1.0;
-    const int K = std::max(2, m_chunkSize);
-    const double jumpCut = (m_jumpCutoff > 0.0) ? m_jumpCutoff : 0.00035;
+    PassCounters cnt;
+    StageTotals total;
+    const auto t0 = StageTimer::Clock::now();
+    const int nThreads = runDetectors(&RunByRunEngine::processDetectorChunked, ctx, cnt, total);
+    reportTiming("Pass 2 (chunked)", total, StageTimer::elapsed(t0), nThreads);
+    const bool wasCancelled = m_stopRequested.load();
+    emit batchFinished(wasCancelled, cnt.success.load(), cnt.failure.load());
+}
 
-    int overallSuccessCount = 0;
-    int overallFailureCount = 0;
-    int processedSteps = 0;
-    const int totalSteps = nDets * nRuns;
+//==============================================================================
+// processDetectorChunked: Pass 2 chunked recalibration of one detector from its Pass 1 trajectory.
+// Reads only m_config, m_pass1Trajectories and ctx; safe to run for different detectors concurrently.
+//==============================================================================
+DetectorTrajectory RunByRunEngine::processDetectorChunked(int detId, const PassContext &ctx,
+                                                          PassCounters &cnt, StageTotals &tm)
+{
+    const int nRuns = ctx.nRuns;
+    const int totalSteps = ctx.totalSteps;
+    const double dispersion = ctx.dispersion;
+    const std::vector<double> &baseCentroids = ctx.baseCentroids;
+    const int snipIters = ctx.snipIters;
+    const int K = ctx.chunkSize;
+    const double jumpCut = ctx.jumpCut;
+    const double chunkChi2Limit = ctx.chunkChi2Limit;
 
-    // Base centroids
-    std::vector<double> baseCentroids;
-    double sumExpFwhm = 0.0;
-    for (const auto &anchorDef : m_config.anchors) {
-        double guessCh = (anchorDef.initialChannel > 0.0)
-            ? anchorDef.initialChannel
-            : (anchorDef.physicalEnergy / dispersion);
-        baseCentroids.push_back(guessCh);
-        sumExpFwhm += std::max(1.5, anchorDef.expectedFwhmCh);
+    emit detectorStarted(detId, ctx.nDets);
+
+    // Find Pass 1 trajectory for this detector
+    const DetectorTrajectory *pass1Traj = nullptr;
+    for (const auto &t : m_pass1Trajectories) {
+        if (t.detectorId == detId) {
+            pass1Traj = &t;
+            break;
+        }
     }
-    const int snipIters = std::clamp(
-        static_cast<int>(std::round(4.0 * (sumExpFwhm / static_cast<double>(m_config.anchors.size())))),
-        20, 60);
-    StageTimer timer;
 
-    // OUTER LOOP: Detector d in [detectorStart .. detectorEnd]
-    for (int detId = m_config.detectorStart; detId <= m_config.detectorEnd; ++detId) {
-        if (m_stopRequested.load()) break;
+    DetectorTrajectory traj;
+    traj.detectorId = detId;
+    traj.isChunked = true;
+    traj.chunkSize = K;
 
-        emit detectorStarted(detId, nDets);
+    // If no Pass 1 trajectory or all runs failed, skip dead detector
+    if (!pass1Traj || pass1Traj->runResults.empty() || pass1Traj->successCount == 0) {
+        if (pass1Traj) {
+            traj = *pass1Traj;
+            traj.isChunked = true;
+            traj.chunkSize = K;
+        }
+        const int done = (cnt.steps += nRuns);
+        const int nThreads = m_activeThreads.load();
+        emit progressUpdated((done * 100) / totalSteps,
+                             nThreads > 1
+                                 ? QString("Chunking %1 detectors on %2 threads: %3 / %4 runs (skipped uncalibrated Detector #%5)")
+                                       .arg(ctx.nDets).arg(nThreads).arg(done).arg(totalSteps).arg(detId)
+                                 : QString("Skipping uncalibrated Detector #%1").arg(detId));
+        emit detectorFinished(detId, 0, nRuns);
+        return traj;
+    }
 
-        // Find Pass 1 trajectory for this detector
-        const DetectorTrajectory *pass1Traj = nullptr;
-        for (const auto &t : m_pass1Trajectories) {
-            if (t.detectorId == detId) {
-                pass1Traj = &t;
-                break;
+    // If this pass1Traj is itself already chunked, retrieve its preserved Pass 1 single-run results
+    if (!pass1Traj->rawRunResults.empty() && pass1Traj->isChunked) {
+        traj.rawRunResults = pass1Traj->rawRunResults;
+    } else {
+        traj.rawRunResults = pass1Traj->runResults;
+    }
+    traj.lastValidCentroids = pass1Traj->lastValidCentroids;
+
+    // SNIP range limit: chunk seeds come from any successful Pass 1 run of this detector
+    std::vector<double> pass1Centroids = pass1Traj->lastValidCentroids;
+    for (const auto &p1 : pass1Traj->runResults) {
+        for (const auto &fa : p1.fittedAnchors) {
+            if (fa.isValid && std::isfinite(fa.centroidCh)) pass1Centroids.push_back(fa.centroidCh);
+        }
+    }
+    const int chunkSnipLimit = batchChannelLimit(m_config, pass1Centroids, baseCentroids);
+
+    // Step 1: Identify jump boundaries across consecutive valid runs in Pass 1
+    std::vector<bool> isJumpBefore(nRuns, false);
+    int prevValid = -1;
+    for (int i = 0; i < nRuns; ++i) {
+        if (i >= static_cast<int>(pass1Traj->runResults.size())) break;
+        const auto &res = pass1Traj->runResults[i];
+        if (res.status != RunCalibStatus::Success || res.a1 <= 0.0) continue;
+        if (prevValid >= 0) {
+            double dGain = std::abs(res.a1 - pass1Traj->runResults[prevValid].a1);
+            if (dGain >= jumpCut) {
+                isJumpBefore[i] = true;
             }
         }
+        prevValid = i;
+    }
 
-        DetectorTrajectory traj;
-        traj.detectorId = detId;
-        traj.isChunked = true;
-        traj.chunkSize = K;
-
-        // If no Pass 1 trajectory or all runs failed, skip dead detector
-        if (!pass1Traj || pass1Traj->runResults.empty() || pass1Traj->successCount == 0) {
-            if (pass1Traj) {
-                traj = *pass1Traj;
-                traj.isChunked = true;
-                traj.chunkSize = K;
-            }
-            m_trajectories.push_back(traj);
-            processedSteps += nRuns;
-            emit progressUpdated((processedSteps * 100) / totalSteps, QString("Skipping uncalibrated Detector #%1").arg(detId));
-            emit detectorFinished(detId, 0, nRuns);
-            continue;
+    // Step 2: Partition runs into segments bounded by jumps
+    struct RunSegment {
+        int startRun{0};
+        int endRun{0};
+    };
+    std::vector<RunSegment> segments;
+    int segStart = 0;
+    for (int i = 1; i < nRuns; ++i) {
+        if (isJumpBefore[i]) {
+            segments.push_back({segStart, i - 1});
+            segStart = i;
         }
+    }
+    segments.push_back({segStart, nRuns - 1});
 
-        // If this pass1Traj is itself already chunked, retrieve its preserved Pass 1 single-run results
-        if (!pass1Traj->rawRunResults.empty() && pass1Traj->isChunked) {
-            traj.rawRunResults = pass1Traj->rawRunResults;
-        } else {
-            traj.rawRunResults = pass1Traj->runResults;
-        }
-        traj.lastValidCentroids = pass1Traj->lastValidCentroids;
+    // Step 3: Within each segment, form chunks of size K from VALID (successful) runs only.
+    // Failed fits from Pass 1 are strictly excluded from chunking.
+    struct ChunkResult {
+        int chunkId{0};
+        std::vector<int> runIndices;
+        double centerRunIndex{0.0};
+        RunCalibResult fitRes;
+        bool success{false};
+    };
 
-        // SNIP range limit: chunk seeds come from any successful Pass 1 run of this detector
-        std::vector<double> pass1Centroids = pass1Traj->lastValidCentroids;
-        for (const auto &p1 : pass1Traj->runResults) {
-            for (const auto &fa : p1.fittedAnchors) {
-                if (fa.isValid && std::isfinite(fa.centroidCh)) pass1Centroids.push_back(fa.centroidCh);
-            }
-        }
-        const int chunkSnipLimit = batchChannelLimit(m_config, pass1Centroids, baseCentroids);
+    std::vector<ChunkResult> allChunks;
+    int globalChunkId = 0;
 
-        // Step 1: Identify jump boundaries across consecutive valid runs in Pass 1
-        std::vector<bool> isJumpBefore(nRuns, false);
-        int prevValid = -1;
-        for (int i = 0; i < nRuns; ++i) {
-            if (i >= static_cast<int>(pass1Traj->runResults.size())) break;
-            const auto &res = pass1Traj->runResults[i];
-            if (res.status != RunCalibStatus::Success || res.a1 <= 0.0) continue;
-            if (prevValid >= 0) {
-                double dGain = std::abs(res.a1 - pass1Traj->runResults[prevValid].a1);
-                if (dGain >= jumpCut) {
-                    isJumpBefore[i] = true;
+    for (const auto &seg : segments) {
+        // Collect only runs that had successful fits in Pass 1 within this segment
+        std::vector<int> validRunsInSeg;
+        for (int r = seg.startRun; r <= seg.endRun; ++r) {
+            if (r < static_cast<int>(pass1Traj->runResults.size())) {
+                const auto &p1Res = pass1Traj->runResults[r];
+                if (p1Res.status == RunCalibStatus::Success && p1Res.a1 > 0.0) {
+                    validRunsInSeg.push_back(r);
                 }
             }
-            prevValid = i;
         }
 
-        // Step 2: Partition runs into segments bounded by jumps
-        struct RunSegment {
-            int startRun{0};
-            int endRun{0};
-        };
-        std::vector<RunSegment> segments;
-        int segStart = 0;
-        for (int i = 1; i < nRuns; ++i) {
-            if (isJumpBefore[i]) {
-                segments.push_back({segStart, i - 1});
-                segStart = i;
+        if (validRunsInSeg.empty()) {
+            continue; // No valid runs to form chunks in this segment
+        }
+
+        size_t vIdx = 0;
+        while (vIdx < validRunsInSeg.size()) {
+            size_t vEnd = std::min(validRunsInSeg.size() - 1, vIdx + K - 1);
+            ChunkResult chunk;
+            chunk.chunkId = globalChunkId++;
+            double sumR = 0.0;
+            for (size_t vi = vIdx; vi <= vEnd; ++vi) {
+                int cr = validRunsInSeg[vi];
+                chunk.runIndices.push_back(cr);
+                sumR += static_cast<double>(cr);
             }
-        }
-        segments.push_back({segStart, nRuns - 1});
+            chunk.centerRunIndex = sumR / static_cast<double>(chunk.runIndices.size());
 
-        // Step 3: Within each segment, form chunks of size K from VALID (successful) runs only.
-        // Failed fits from Pass 1 are strictly excluded from chunking.
-        struct ChunkResult {
-            int chunkId{0};
-            std::vector<int> runIndices;
-            double centerRunIndex{0.0};
-            RunCalibResult fitRes;
-            bool success{false};
-        };
-
-        std::vector<ChunkResult> allChunks;
-        int globalChunkId = 0;
-
-        for (const auto &seg : segments) {
-            // Collect only runs that had successful fits in Pass 1 within this segment
-            std::vector<int> validRunsInSeg;
-            for (int r = seg.startRun; r <= seg.endRun; ++r) {
-                if (r < static_cast<int>(pass1Traj->runResults.size())) {
-                    const auto &p1Res = pass1Traj->runResults[r];
-                    if (p1Res.status == RunCalibStatus::Success && p1Res.a1 > 0.0) {
-                        validRunsInSeg.push_back(r);
+            // Sum raw spectra for runs in chunk (guaranteed to be successful fits only)
+            auto tStage = StageTimer::Clock::now();
+            std::vector<double> chunkSpec(m_config.spectrumChannels, 0.0);
+            int validRawReadCount = 0;
+            for (int cr : chunk.runIndices) {
+                if (cr >= static_cast<int>(m_config.runFilePaths.size())) continue;
+                std::vector<double> rSpec;
+                QString rErr;
+                if (ReadSpectrumData(m_config.runFilePaths[cr].toStdString(),
+                                     m_config.spectrumFormat,
+                                     m_config.spectrumChannels,
+                                     detId,
+                                     rSpec,
+                                     &rErr) && !rSpec.empty()) {
+                    for (int ch = 0; ch < m_config.spectrumChannels && ch < static_cast<int>(rSpec.size()); ++ch) {
+                        chunkSpec[ch] += rSpec[ch];
                     }
+                    validRawReadCount++;
                 }
+                tm.nRead++;
             }
+            tm.read += StageTimer::since(tStage);
 
-            if (validRunsInSeg.empty()) {
-                continue; // No valid runs to form chunks in this segment
-            }
+            if (validRawReadCount > 0) {
+                // Compute SNIP continuum for chunk
+                auto snipBg = computeSnipContinuum(chunkSpec, snipIters, chunkSnipLimit);
+                tm.snip += StageTimer::since(tStage);
 
-            size_t vIdx = 0;
-            while (vIdx < validRunsInSeg.size()) {
-                size_t vEnd = std::min(validRunsInSeg.size() - 1, vIdx + K - 1);
-                ChunkResult chunk;
-                chunk.chunkId = globalChunkId++;
-                double sumR = 0.0;
-                for (size_t vi = vIdx; vi <= vEnd; ++vi) {
-                    int cr = validRunsInSeg[vi];
-                    chunk.runIndices.push_back(cr);
-                    sumR += static_cast<double>(cr);
-                }
-                chunk.centerRunIndex = sumR / static_cast<double>(chunk.runIndices.size());
-
-                // Sum raw spectra for runs in chunk (guaranteed to be successful fits only)
-                auto tStage = StageTimer::Clock::now();
-                std::vector<double> chunkSpec(m_config.spectrumChannels, 0.0);
-                int validRawReadCount = 0;
-                for (int cr : chunk.runIndices) {
-                    if (cr >= static_cast<int>(m_config.runFilePaths.size())) continue;
-                    std::vector<double> rSpec;
-                    QString rErr;
-                    if (ReadSpectrumData(m_config.runFilePaths[cr].toStdString(),
-                                         m_config.spectrumFormat,
-                                         m_config.spectrumChannels,
-                                         detId,
-                                         rSpec,
-                                         &rErr) && !rSpec.empty()) {
-                        for (int ch = 0; ch < m_config.spectrumChannels && ch < static_cast<int>(rSpec.size()); ++ch) {
-                            chunkSpec[ch] += rSpec[ch];
+                // Find closest successful Pass 1 run within chunk (or segment) to seed expectedCentroids
+                int bestRefR = -1;
+                double bestDist = 1e9;
+                if (pass1Traj) {
+                    for (int cr : chunk.runIndices) {
+                        if (cr >= 0 && cr < static_cast<int>(pass1Traj->runResults.size())) {
+                            const auto &ref = pass1Traj->runResults[cr];
+                            if (ref.status == RunCalibStatus::Success) {
+                                double d = std::abs(static_cast<double>(cr) - chunk.centerRunIndex);
+                                if (d < bestDist) {
+                                    bestDist = d;
+                                    bestRefR = cr;
+                                }
+                            }
                         }
-                        validRawReadCount++;
                     }
-                    timer.nRead++;
-                }
-                timer.read += StageTimer::since(tStage);
-
-                if (validRawReadCount > 0) {
-                    // Compute SNIP continuum for chunk
-                    auto snipBg = computeSnipContinuum(chunkSpec, snipIters, chunkSnipLimit);
-                    timer.snip += StageTimer::since(tStage);
-
-                    // Find closest successful Pass 1 run within chunk (or segment) to seed expectedCentroids
-                    int bestRefR = -1;
-                    double bestDist = 1e9;
-                    if (pass1Traj) {
-                        for (int cr : chunk.runIndices) {
-                            if (cr >= 0 && cr < static_cast<int>(pass1Traj->runResults.size())) {
-                                const auto &ref = pass1Traj->runResults[cr];
+                    if (bestRefR < 0) {
+                        for (int sr = seg.startRun; sr <= seg.endRun; ++sr) {
+                            if (sr >= 0 && sr < static_cast<int>(pass1Traj->runResults.size())) {
+                                const auto &ref = pass1Traj->runResults[sr];
                                 if (ref.status == RunCalibStatus::Success) {
-                                    double d = std::abs(static_cast<double>(cr) - chunk.centerRunIndex);
+                                    double d = std::abs(static_cast<double>(sr) - chunk.centerRunIndex);
                                     if (d < bestDist) {
                                         bestDist = d;
-                                        bestRefR = cr;
+                                        bestRefR = sr;
                                     }
                                 }
                             }
                         }
-                        if (bestRefR < 0) {
-                            for (int sr = seg.startRun; sr <= seg.endRun; ++sr) {
-                                if (sr >= 0 && sr < static_cast<int>(pass1Traj->runResults.size())) {
-                                    const auto &ref = pass1Traj->runResults[sr];
-                                    if (ref.status == RunCalibStatus::Success) {
-                                        double d = std::abs(static_cast<double>(sr) - chunk.centerRunIndex);
-                                        if (d < bestDist) {
-                                            bestDist = d;
-                                            bestRefR = sr;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    std::vector<double> expectedCentroids = baseCentroids;
-                    if (bestRefR >= 0 && pass1Traj) {
-                        const auto &refRes = pass1Traj->runResults[bestRefR];
-                        for (size_t aIdx = 0; aIdx < refRes.fittedAnchors.size() && aIdx < expectedCentroids.size(); ++aIdx) {
-                            if (refRes.fittedAnchors[aIdx].isValid && refRes.fittedAnchors[aIdx].centroidCh > 0.0) {
-                                expectedCentroids[aIdx] = refRes.fittedAnchors[aIdx].centroidCh;
-                            }
-                        }
-                    }
-
-                    int centerR = static_cast<int>(std::round(chunk.centerRunIndex));
-                    RunCalibResult cRes;
-                    cRes.detectorId = detId;
-                    cRes.runNumber = centerR + 1;
-                    cRes.runFileName = QString("Chunk_%1").arg(chunk.chunkId);
-                    cRes.nominalGain = dispersion;
-
-                    const double chunkChi2Limit = (m_chunkMaxChi2NDF > 0.0) ? m_chunkMaxChi2NDF : 25.0;
-
-                    const bool calOk = fitSpectrumBound(chunkSpec,
-                                                        m_config.anchors,
-                                                        expectedCentroids,
-                                                        baseCentroids,
-                                                        m_config.useQuadratic,
-                                                        dispersion,
-                                                        m_config.maxAllowedDriftCh,
-                                                        chunkChi2Limit,
-                                                        cRes,
-                                                        &snipBg);
-                    timer.fit += StageTimer::since(tStage);
-                    timer.nFit++;
-                    if (calOk) {
-                        cRes.status = RunCalibStatus::Success;
-                        chunk.fitRes = cRes;
-                        chunk.success = true;
-                        // Update last valid centroids
-                        for (size_t aIdx = 0; aIdx < cRes.fittedAnchors.size() && aIdx < traj.lastValidCentroids.size(); ++aIdx) {
-                            if (cRes.fittedAnchors[aIdx].isValid && cRes.fittedAnchors[aIdx].centroidCh > 0.0) {
-                                traj.lastValidCentroids[aIdx] = cRes.fittedAnchors[aIdx].centroidCh;
-                            }
-                        }
-                    } else {
-                        chunk.fitRes = cRes;
-                        chunk.success = false;
                     }
                 }
 
-                allChunks.push_back(chunk);
-                vIdx = vEnd + 1;
+                std::vector<double> expectedCentroids = baseCentroids;
+                if (bestRefR >= 0 && pass1Traj) {
+                    const auto &refRes = pass1Traj->runResults[bestRefR];
+                    for (size_t aIdx = 0; aIdx < refRes.fittedAnchors.size() && aIdx < expectedCentroids.size(); ++aIdx) {
+                        if (refRes.fittedAnchors[aIdx].isValid && refRes.fittedAnchors[aIdx].centroidCh > 0.0) {
+                            expectedCentroids[aIdx] = refRes.fittedAnchors[aIdx].centroidCh;
+                        }
+                    }
+                }
+
+                int centerR = static_cast<int>(std::round(chunk.centerRunIndex));
+                RunCalibResult cRes;
+                cRes.detectorId = detId;
+                cRes.runNumber = centerR + 1;
+                cRes.runFileName = QString("Chunk_%1").arg(chunk.chunkId);
+                cRes.nominalGain = dispersion;
+
+                const bool calOk = fitSpectrumBound(chunkSpec,
+                                                    m_config.anchors,
+                                                    expectedCentroids,
+                                                    baseCentroids,
+                                                    m_config.useQuadratic,
+                                                    dispersion,
+                                                    m_config.maxAllowedDriftCh,
+                                                    chunkChi2Limit,
+                                                    cRes,
+                                                    &snipBg);
+                tm.fit += StageTimer::since(tStage);
+                tm.nFit++;
+                if (calOk) {
+                    cRes.status = RunCalibStatus::Success;
+                    chunk.fitRes = cRes;
+                    chunk.success = true;
+                    // Update last valid centroids
+                    for (size_t aIdx = 0; aIdx < cRes.fittedAnchors.size() && aIdx < traj.lastValidCentroids.size(); ++aIdx) {
+                        if (cRes.fittedAnchors[aIdx].isValid && cRes.fittedAnchors[aIdx].centroidCh > 0.0) {
+                            traj.lastValidCentroids[aIdx] = cRes.fittedAnchors[aIdx].centroidCh;
+                        }
+                    }
+                } else {
+                    chunk.fitRes = cRes;
+                    chunk.success = false;
+                }
+            }
+
+            allChunks.push_back(chunk);
+            vIdx = vEnd + 1;
+        }
+    }
+
+    // Step 4: Map chunk results back to each individual run within segments
+    traj.runResults.resize(nRuns);
+    int detSuccess = 0;
+    int detFail = 0;
+
+    for (const auto &seg : segments) {
+        // Collect chunks belonging to this segment
+        std::vector<ChunkResult*> segChunks;
+        for (auto &ck : allChunks) {
+            if (!ck.runIndices.empty() && ck.runIndices.front() >= seg.startRun && ck.runIndices.back() <= seg.endRun) {
+                segChunks.push_back(&ck);
             }
         }
 
-        // Step 4: Map chunk results back to each individual run within segments
-        traj.runResults.resize(nRuns);
-        int detSuccess = 0;
-        int detFail = 0;
-
-        for (const auto &seg : segments) {
-            // Collect chunks belonging to this segment
-            std::vector<ChunkResult*> segChunks;
-            for (auto &ck : allChunks) {
-                if (!ck.runIndices.empty() && ck.runIndices.front() >= seg.startRun && ck.runIndices.back() <= seg.endRun) {
-                    segChunks.push_back(&ck);
-                }
+        // Assign calibration to each run in segment
+        for (int rIdx = seg.startRun; rIdx <= seg.endRun; ++rIdx) {
+            RunCalibResult runRes;
+            if (rIdx < static_cast<int>(traj.rawRunResults.size())) {
+                runRes = traj.rawRunResults[rIdx];
+                runRes.rawA0 = traj.rawRunResults[rIdx].a0;
+                runRes.rawA1 = traj.rawRunResults[rIdx].a1;
+                runRes.hasRawA1 = true;
+            } else if (pass1Traj && rIdx < static_cast<int>(pass1Traj->runResults.size())) {
+                runRes = pass1Traj->runResults[rIdx];
+                runRes.rawA0 = pass1Traj->runResults[rIdx].a0;
+                runRes.rawA1 = pass1Traj->runResults[rIdx].a1;
+                runRes.hasRawA1 = true;
+            } else {
+                runRes.runNumber = rIdx + 1;
+                runRes.runFileName = QFileInfo(m_config.runFilePaths[rIdx]).fileName();
+                runRes.fullFilePath = m_config.runFilePaths[rIdx];
+                runRes.detectorId = detId;
+                runRes.nominalGain = dispersion;
             }
 
-            // Assign calibration to each run in segment
-            for (int rIdx = seg.startRun; rIdx <= seg.endRun; ++rIdx) {
-                RunCalibResult runRes;
+            runRes.isJumpBoundary = isJumpBefore[rIdx];
+
+            // Check whether this run succeeded in Pass 1
+            bool wasPass1Success = false;
+            if (pass1Traj && rIdx < static_cast<int>(pass1Traj->runResults.size())) {
+                wasPass1Success = (pass1Traj->runResults[rIdx].status == RunCalibStatus::Success && pass1Traj->runResults[rIdx].a1 > 0.0);
+            }
+
+            // If this run was a failed fit in Pass 1, EXCLUDE it from chunking:
+            // Preserve its original failure status, failure reason, and diagnostic info!
+            // A cancelled Pass 1 leaves trajectories shorter than nRuns: runs it never reached have no
+            // Pass 1 result at all (reading one here used to run past the end of the vector).
+            if (!wasPass1Success) {
                 if (rIdx < static_cast<int>(traj.rawRunResults.size())) {
-                    runRes = traj.rawRunResults[rIdx];
-                    runRes.rawA0 = traj.rawRunResults[rIdx].a0;
-                    runRes.rawA1 = traj.rawRunResults[rIdx].a1;
-                    runRes.hasRawA1 = true;
+                    runRes.status = traj.rawRunResults[rIdx].status;
+                    runRes.failureReason = traj.rawRunResults[rIdx].failureReason;
                 } else if (pass1Traj && rIdx < static_cast<int>(pass1Traj->runResults.size())) {
-                    runRes = pass1Traj->runResults[rIdx];
-                    runRes.rawA0 = pass1Traj->runResults[rIdx].a0;
-                    runRes.rawA1 = pass1Traj->runResults[rIdx].a1;
-                    runRes.hasRawA1 = true;
+                    runRes.status = pass1Traj->runResults[rIdx].status;
+                    runRes.failureReason = pass1Traj->runResults[rIdx].failureReason;
                 } else {
-                    runRes.runNumber = rIdx + 1;
-                    runRes.runFileName = QFileInfo(m_config.runFilePaths[rIdx]).fileName();
-                    runRes.fullFilePath = m_config.runFilePaths[rIdx];
-                    runRes.detectorId = detId;
-                    runRes.nominalGain = dispersion;
+                    runRes.status = RunCalibStatus::BadChi2;
+                    runRes.failureReason = "Not processed in Pass 1 (calibration was cancelled); excluded from chunking";
                 }
-
-                runRes.isJumpBoundary = isJumpBefore[rIdx];
-
-                // Check whether this run succeeded in Pass 1
-                bool wasPass1Success = false;
-                if (pass1Traj && rIdx < static_cast<int>(pass1Traj->runResults.size())) {
-                    wasPass1Success = (pass1Traj->runResults[rIdx].status == RunCalibStatus::Success && pass1Traj->runResults[rIdx].a1 > 0.0);
+                if (runRes.status == RunCalibStatus::Success) {
+                    runRes.status = RunCalibStatus::BadChi2;
                 }
+                detFail++;
+                cnt.failure++;
+                traj.runResults[rIdx] = runRes;
+                ++cnt.steps;
+                emit runProcessed(detId, rIdx, nRuns, runRes);
+                continue;
+            }
 
-                // If this run was a failed fit in Pass 1, EXCLUDE it from chunking:
-                // Preserve its original failure status, failure reason, and diagnostic info!
-                if (!wasPass1Success) {
-                    runRes.status = (rIdx < static_cast<int>(traj.rawRunResults.size()))
-                                        ? traj.rawRunResults[rIdx].status
-                                        : (pass1Traj ? pass1Traj->runResults[rIdx].status : RunCalibStatus::BadChi2);
-                    if (runRes.status == RunCalibStatus::Success) {
-                        runRes.status = RunCalibStatus::BadChi2;
+            // Find chunk containing rIdx
+            ChunkResult *parentChunk = nullptr;
+            for (auto *ck : segChunks) {
+                for (int cr : ck->runIndices) {
+                    if (cr == rIdx) {
+                        parentChunk = ck;
+                        break;
                     }
-                    runRes.failureReason = (rIdx < static_cast<int>(traj.rawRunResults.size()))
-                                               ? traj.rawRunResults[rIdx].failureReason
-                                               : (pass1Traj ? pass1Traj->runResults[rIdx].failureReason : "Fit failed in Pass 1 (excluded from chunking)");
-                    detFail++;
-                    overallFailureCount++;
-                    traj.runResults[rIdx] = runRes;
-                    processedSteps++;
-                    emit runProcessed(detId, rIdx, nRuns, runRes);
-                    continue;
                 }
+                if (parentChunk) break;
+            }
 
-                // Find chunk containing rIdx
-                ChunkResult *parentChunk = nullptr;
-                for (auto *ck : segChunks) {
-                    for (int cr : ck->runIndices) {
-                        if (cr == rIdx) {
-                            parentChunk = ck;
+            if (parentChunk) {
+                runRes.chunkId = parentChunk->chunkId;
+                runRes.chunkStartRun = parentChunk->runIndices.front();
+                runRes.chunkEndRun = parentChunk->runIndices.back();
+                runRes.isChunkBoundary = (rIdx == parentChunk->runIndices.front());
+            }
+
+            double finA1 = 1.0;
+            double finA0 = 0.0;
+            double finA2 = 0.0;
+            bool ok = false;
+
+            if (m_chunkApplySmoothing && segChunks.size() > 1) {
+                double rD = static_cast<double>(rIdx);
+                if (rD <= segChunks.front()->centerRunIndex) {
+                    if (segChunks.front()->success) {
+                        finA1 = segChunks.front()->fitRes.a1;
+                        finA0 = segChunks.front()->fitRes.a0;
+                        finA2 = segChunks.front()->fitRes.a2;
+                        ok = true;
+                    }
+                } else if (rD >= segChunks.back()->centerRunIndex) {
+                    if (segChunks.back()->success) {
+                        finA1 = segChunks.back()->fitRes.a1;
+                        finA0 = segChunks.back()->fitRes.a0;
+                        finA2 = segChunks.back()->fitRes.a2;
+                        ok = true;
+                    }
+                } else {
+                    for (size_t c = 0; c + 1 < segChunks.size(); ++c) {
+                        double c1 = segChunks[c]->centerRunIndex;
+                        double c2 = segChunks[c + 1]->centerRunIndex;
+                        if (rD >= c1 && rD <= c2) {
+                            double frac = (c2 > c1) ? ((rD - c1) / (c2 - c1)) : 0.0;
+                            const auto &res1 = segChunks[c]->fitRes;
+                            const auto &res2 = segChunks[c + 1]->fitRes;
+                            if (segChunks[c]->success && segChunks[c + 1]->success) {
+                                finA1 = (1.0 - frac) * res1.a1 + frac * res2.a1;
+                                finA0 = (1.0 - frac) * res1.a0 + frac * res2.a0;
+                                finA2 = (1.0 - frac) * res1.a2 + frac * res2.a2;
+                                ok = true;
+                            } else if (segChunks[c]->success) {
+                                finA1 = res1.a1; finA0 = res1.a0; finA2 = res1.a2; ok = true;
+                            } else if (segChunks[c + 1]->success) {
+                                finA1 = res2.a1; finA0 = res2.a0; finA2 = res2.a2; ok = true;
+                            }
                             break;
                         }
                     }
-                    if (parentChunk) break;
                 }
+            } else if (parentChunk && parentChunk->success) {
+                finA1 = parentChunk->fitRes.a1;
+                finA0 = parentChunk->fitRes.a0;
+                finA2 = parentChunk->fitRes.a2;
+                ok = true;
+            }
 
+            if (ok) {
+                runRes.a0 = finA0;
+                runRes.a1 = finA1;
+                runRes.a2 = finA2;
+                runRes.status = RunCalibStatus::Success;
+                if (parentChunk && parentChunk->success) {
+                    runRes.sRes = parentChunk->fitRes.sRes;
+                    runRes.chi2NDF = parentChunk->fitRes.chi2NDF;
+                    runRes.fittedAnchors = parentChunk->fitRes.fittedAnchors;
+                }
+                detSuccess++;
+                cnt.success++;
+            } else {
+                // Chunk fit failed: flag for intervention!
+                runRes.status = RunCalibStatus::BadChi2;
                 if (parentChunk) {
-                    runRes.chunkId = parentChunk->chunkId;
-                    runRes.chunkStartRun = parentChunk->runIndices.front();
-                    runRes.chunkEndRun = parentChunk->runIndices.back();
-                    runRes.isChunkBoundary = (rIdx == parentChunk->runIndices.front());
+                    runRes.failureReason = QString("Chunk #%1 (Runs %2-%3) fit requires intervention: %4")
+                                               .arg(parentChunk->chunkId)
+                                               .arg(parentChunk->runIndices.front() + 1)
+                                               .arg(parentChunk->runIndices.back() + 1)
+                                               .arg(parentChunk->fitRes.failureReason.isEmpty() ? "Chi2 exceeds cutoff" : parentChunk->fitRes.failureReason);
+                    runRes.chi2NDF = parentChunk->fitRes.chi2NDF;
+                    runRes.fittedAnchors = parentChunk->fitRes.fittedAnchors;
                 }
+                detFail++;
+                cnt.failure++;
+            }
 
-                double finA1 = 1.0;
-                double finA0 = 0.0;
-                double finA2 = 0.0;
-                bool ok = false;
-
-                if (m_chunkApplySmoothing && segChunks.size() > 1) {
-                    double rD = static_cast<double>(rIdx);
-                    if (rD <= segChunks.front()->centerRunIndex) {
-                        if (segChunks.front()->success) {
-                            finA1 = segChunks.front()->fitRes.a1;
-                            finA0 = segChunks.front()->fitRes.a0;
-                            finA2 = segChunks.front()->fitRes.a2;
-                            ok = true;
-                        }
-                    } else if (rD >= segChunks.back()->centerRunIndex) {
-                        if (segChunks.back()->success) {
-                            finA1 = segChunks.back()->fitRes.a1;
-                            finA0 = segChunks.back()->fitRes.a0;
-                            finA2 = segChunks.back()->fitRes.a2;
-                            ok = true;
-                        }
-                    } else {
-                        for (size_t c = 0; c + 1 < segChunks.size(); ++c) {
-                            double c1 = segChunks[c]->centerRunIndex;
-                            double c2 = segChunks[c + 1]->centerRunIndex;
-                            if (rD >= c1 && rD <= c2) {
-                                double frac = (c2 > c1) ? ((rD - c1) / (c2 - c1)) : 0.0;
-                                const auto &res1 = segChunks[c]->fitRes;
-                                const auto &res2 = segChunks[c + 1]->fitRes;
-                                if (segChunks[c]->success && segChunks[c + 1]->success) {
-                                    finA1 = (1.0 - frac) * res1.a1 + frac * res2.a1;
-                                    finA0 = (1.0 - frac) * res1.a0 + frac * res2.a0;
-                                    finA2 = (1.0 - frac) * res1.a2 + frac * res2.a2;
-                                    ok = true;
-                                } else if (segChunks[c]->success) {
-                                    finA1 = res1.a1; finA0 = res1.a0; finA2 = res1.a2; ok = true;
-                                } else if (segChunks[c + 1]->success) {
-                                    finA1 = res2.a1; finA0 = res2.a0; finA2 = res2.a2; ok = true;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                } else if (parentChunk && parentChunk->success) {
-                    finA1 = parentChunk->fitRes.a1;
-                    finA0 = parentChunk->fitRes.a0;
-                    finA2 = parentChunk->fitRes.a2;
-                    ok = true;
-                }
-
-                if (ok) {
-                    runRes.a0 = finA0;
-                    runRes.a1 = finA1;
-                    runRes.a2 = finA2;
-                    runRes.status = RunCalibStatus::Success;
-                    if (parentChunk && parentChunk->success) {
-                        runRes.sRes = parentChunk->fitRes.sRes;
-                        runRes.chi2NDF = parentChunk->fitRes.chi2NDF;
-                        runRes.fittedAnchors = parentChunk->fitRes.fittedAnchors;
-                    }
-                    detSuccess++;
-                    overallSuccessCount++;
-                } else {
-                    // Chunk fit failed: flag for intervention!
-                    runRes.status = RunCalibStatus::BadChi2;
-                    if (parentChunk) {
-                        runRes.failureReason = QString("Chunk #%1 (Runs %2-%3) fit requires intervention: %4")
-                                                   .arg(parentChunk->chunkId)
-                                                   .arg(parentChunk->runIndices.front() + 1)
-                                                   .arg(parentChunk->runIndices.back() + 1)
-                                                   .arg(parentChunk->fitRes.failureReason.isEmpty() ? "Chi2 exceeds cutoff" : parentChunk->fitRes.failureReason);
-                        runRes.chi2NDF = parentChunk->fitRes.chi2NDF;
-                        runRes.fittedAnchors = parentChunk->fitRes.fittedAnchors;
-                    }
-                    detFail++;
-                    overallFailureCount++;
-                }
-
-                traj.runResults[rIdx] = runRes;
-                processedSteps++;
-                const int overallPct = (processedSteps * 100) / std::max(1, totalSteps);
-                emit runProcessed(detId, rIdx, nRuns, runRes);
+            traj.runResults[rIdx] = runRes;
+            const int doneSteps = ++cnt.steps;
+            const int overallPct = (doneSteps * 100) / std::max(1, totalSteps);
+            emit runProcessed(detId, rIdx, nRuns, runRes);
+            const int nThreads = m_activeThreads.load();
+            if (nThreads > 1) {
+                emit progressUpdated(overallPct, QString("Chunking %1 detectors on %2 threads: %3 / %4 runs")
+                                                     .arg(ctx.nDets).arg(nThreads).arg(doneSteps).arg(totalSteps));
+            } else {
                 emit progressUpdated(overallPct, QString("Chunking Detector #%1: Run %2 of %3 (%4)")
                                                      .arg(detId).arg(rIdx + 1).arg(nRuns).arg(runRes.runFileName));
             }
         }
-
-        traj.successCount = detSuccess;
-        traj.failureCount = detFail;
-        m_trajectories.push_back(traj);
-        emit detectorFinished(detId, detSuccess, detFail);
     }
 
-    timer.report("Pass 2 (chunked)");
-    const bool wasCancelled = m_stopRequested.load();
-    emit batchFinished(wasCancelled, overallSuccessCount, overallFailureCount);
+    traj.successCount = detSuccess;
+    traj.failureCount = detFail;
+    emit detectorFinished(detId, detSuccess, detFail);
+    return traj;
 }

@@ -225,7 +225,7 @@ if [ -d "${ROOT_LIBDIR}" ]; then
     echo "    Bundling essential ROOT libraries and all Cling modules from ${ROOT_LIBDIR}..."
     ROOT_ESSENTIAL_MODULES=(
         Core Cling RIO Thread Imt Rint
-        MathCore Matrix Minuit Fumili Physics
+        MathCore Matrix Minuit Minuit2 Fumili Physics
         Hist HistPainter Spectrum SpectrumPainter
         Graf Graf3d Gpad Postscript ASImage ASImageGui
         GQuartz GCocoa GX11 GX11TTF Gui Ged FitPanel Tree Net

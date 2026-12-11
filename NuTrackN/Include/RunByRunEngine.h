@@ -151,6 +151,9 @@ public:
     void requestStop();
     bool isStopRequested() const { return m_stopRequested.load(); }
 
+    // Worker threads of the pass in progress (0 before the first pass starts); safe from any thread
+    int activeThreadCount() const { return m_activeThreads.load(); }
+
     // Retrieve results after completion
     const std::vector<DetectorTrajectory>& getTrajectories() const { return m_trajectories; }
     std::vector<RunCalibResult> getAllFailures() const;
@@ -216,8 +219,47 @@ signals:
     void batchFinished(bool cancelled, int totalSuccess, int totalFailures);
 
 private:
+    // Read-only inputs shared by every detector of one pass
+    struct PassContext {
+        int nRuns{0};
+        int nDets{0};
+        int totalSteps{0};
+        double dispersion{1.0};
+        std::vector<double> baseCentroids;   // Per anchor: initialChannel or physicalEnergy / dispersion
+        int snipIters{20};
+        int chunkSize{5};                    // Pass 2 only
+        double jumpCut{0.00035};             // Pass 2 only
+        double chunkChi2Limit{25.0};         // Pass 2 only
+    };
+
+    // Batch-wide totals, updated by whichever detector finishes a run
+    struct PassCounters {
+        std::atomic<int> success{0};
+        std::atomic<int> failure{0};
+        std::atomic<int> steps{0};
+    };
+
+    // Per-stage wall-clock sums (seconds) for the NUTRACKN_RBR_TIMING report
+    struct StageTotals {
+        double read{0.0}, snip{0.0}, align{0.0}, fit{0.0};
+        long nRead{0}, nFit{0};
+    };
+
     void runSingleRunPass();
     void runChunkedPass();
+    static void reportTiming(const char *pass, const StageTotals &t, double wallSec, int nThreads);
+
+    // Runs fn for every detector on a pool of worker threads (detectors are independent; the runs of one
+    // detector stay sequential inside fn). Fills m_trajectories in detector order with every detector that
+    // was started (a cancel skips detectors not yet started). Returns the number of threads used.
+    using DetectorFn = DetectorTrajectory (RunByRunEngine::*)(int, const PassContext &, PassCounters &, StageTotals &);
+    int runDetectors(DetectorFn fn, const PassContext &ctx, PassCounters &cnt, StageTotals &total);
+    int workerCount(int nDets) const;
+    PassContext makePassContext() const;
+    DetectorTrajectory processDetectorSingle(int detId, const PassContext &ctx,
+                                             PassCounters &cnt, StageTotals &tm);
+    DetectorTrajectory processDetectorChunked(int detId, const PassContext &ctx,
+                                              PassCounters &cnt, StageTotals &tm);
 
     RunByRunConfig m_config;
     std::atomic<bool> m_stopRequested{false};
@@ -229,6 +271,8 @@ private:
     bool m_chunkApplySmoothing{true};
     double m_chunkMaxChi2NDF{25.0};
     std::vector<DetectorTrajectory> m_pass1Trajectories;
+    bool m_minuit2Available{true};     // Set in run(); TMinuit fallback is not thread-safe
+    std::atomic<int> m_activeThreads{0};
 };
 
 Q_DECLARE_METATYPE(RunCalibResult)
