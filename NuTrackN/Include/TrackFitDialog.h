@@ -38,7 +38,9 @@ struct TrackFitPeakResult {
     double refEnergy{0.0};       // Reference energy (keV)
     double refEnergyErr{0.0};    // Reference energy uncertainty (keV, 0 = unknown)
     double expectedChannel{0.0};  // Channel predicted from current calibration / gain
-    double fittedCentroid{0.0};   // Fitted Gaussian centroid channel
+    double fittedCentroid{0.0};   // Fitted Gaussian centroid channel (the coupled position with the Coupled engine)
+    double singleCentroid{0.0};   // Centroid of this line's own single-peak fit. The residuals (and AT's wrong-peak
+                                  // check) use it: coupled positions lie on the calibration and show no residual
     double centroidErr{0.0};      // Centroid uncertainty
     double fwhmChannel{0.0};      // Fitted FWHM in channels
     double fwhmEnergy{0.0};       // Fitted FWHM in keV

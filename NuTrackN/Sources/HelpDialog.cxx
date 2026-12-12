@@ -82,7 +82,7 @@ static const std::vector<ShortcutEntry> s_shortcuts = {
     {"Fitting", "CP", "Calculate Peaks", "Automated peak search across visible spectrum range"},
     {"Fitting", "MP", "Show Peaks", "Display all detected peak centroids on screen"},
     {"Fitting", "ZP", "Clear Peaks", "Clear peak buffer and erase peak indicators"},
-    {"Fitting", "CG", "Gaussian Fit", "Fit single or multi-Gaussian peak within range markers"},
+    {"Fitting", "CG", "Gaussian Fit", "Fit single or multi-Gaussian peak within range markers; background is the line through the range end channels (B markers ignored)"},
     {"Fitting", "CV", "Gauss + Bg/Step Fit", "Fit single or multi-peak Gaussian + linear or ERFC Compton step background"},
     {"Fitting", "DG", "Define Width Mode", "Toggle coupled (common sigma) vs. uncoupled (individual sigma) peak widths"},
     {"Fitting", "+ / -", "Add / Remove Peak", "Add or remove peak centroid at marker position in fit group"},

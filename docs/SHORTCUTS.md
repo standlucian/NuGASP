@@ -91,8 +91,8 @@
 | **`CP`** | **Calculate Peaks** | Automated peak search across visible spectrum range |
 | **`MP`** | **Show Peaks** | Display all detected peak centroids on screen |
 | **`ZP`** | **Clear Peaks** | Clear peak buffer and erase peak indicators |
-| **`CG`** | **Gaussian Fit** | Fit single or multi-Gaussian peak within range markers |
-| **`CV`** | **Gauss + Bg Fit** | Fit Gaussian with charge-trapping low-energy tail + Bg |
+| **`CG`** | **Gaussian Fit** | Fit single or multi-Gaussian peak within range markers; background is the line through the range end channels (`B` markers ignored) |
+| **`CV`** | **Gauss + Bg Fit** | Fit single or multi-Gaussian peak within range markers on the background fitted to the `B` markers (optional ERFC Compton step) |
 | **`DG`** | **Define Gauss Params**| Open peak fitting configuration (fixed/free FWHM, tails) |
 | **`+`** | **Add Peak** | Add peak centroid at marker position to fit group |
 | **`-`** | **Remove Peak** | Remove nearest peak from current fitting group |

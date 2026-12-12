@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>NuTrackN User Manual (Version 2.1.8)</title>
+  <title>NuTrackN User Manual (Version 2.1.9)</title>
   
   <!-- KaTeX for rendering formulas -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
@@ -342,7 +342,7 @@
           color: #64748b;
         }
         @bottom-right {
-          content: "NuTrackN User Manual (v2.1.8)";
+          content: "NuTrackN User Manual (v2.1.9)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -359,7 +359,7 @@
           color: #64748b;
         }
         @bottom-left {
-          content: "NuTrackN User Manual (v2.1.8)";
+          content: "NuTrackN User Manual (v2.1.9)";
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 8pt;
           color: #94a3b8;
@@ -513,7 +513,7 @@
   <div class="container">
     <div class="title-page">
 <h1>NuTrackN (NuGASP) Official User Manual</h1>
-<p><strong>Version 2.1.8</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
+<p><strong>Version 2.1.9</strong> — <em>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</em><br />
 <strong>Architecture</strong>: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine<br />
 <strong>Quick Help Shortcut</strong>: Press <strong><code>H</code></strong> or <strong><code>?</code></strong> (or <strong><code>F1</code></strong>) on the spectrum canvas at any time.</p>
 </div>
@@ -521,7 +521,7 @@
 <div class="inside-cover-page">
   <div class="colophon">
     <div class="colophon-title">NuTrackN Official User Manual</div>
-    <div class="colophon-meta">Release Version 2.1.8 (2026 Edition)</div>
+    <div class="colophon-meta">Release Version 2.1.9 (2026 Edition)</div>
 
     <div class="colophon-block">
       <strong>Nuclear Gamma-Ray &amp; Particle Spectroscopy Analysis Environment</strong><br>
@@ -542,7 +542,7 @@
 
     <div class="colophon-block">
       <strong>Standard Academic Citation:</strong><br>
-      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.8, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
+      L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.9, IFIN-HH / NIPNE, GitHub: <a href="https://github.com/standlucian/NuGASP">standlucian/NuGASP</a> (2026).
     </div>
 
     <div class="colophon-notice">
@@ -863,13 +863,13 @@ NuTrackN keyboard commands are executed directly on the interactive spectrum can
 <p>If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:</p>
 <blockquote>
 <p><strong>Text Citation:</strong><br />
-L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.8, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
+L. Stan, <em>NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment</em>, Version 2.1.9, Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).</p>
 </blockquote>
 <pre><code class="language-bibtex">@misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.8},
+  version      = {2.1.9},
   institution  = {Horia Hulubei National Institute for R&amp;D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -1445,7 +1445,7 @@ Because raw binary and ASCII spectrum files do not contain format headers, the <
 <p>All interactive markers are placed at the current mouse cursor channel on the active pad. Marker colors follow the active theme and can be customized via <strong><code>MC</code></strong> or <strong><code>Ctrl+T</code></strong>. Completed intervals for <strong><code>B</code></strong>, <strong><code>I</code></strong>, <strong><code>R</code></strong>, and <strong><code>W</code></strong> use distinct non-masking micro-stipple patterns (<code>dots</code>, <code>\</code>, <code>/</code>, <code>|</code>) so overlapping regions (such as background windows inside a fit range) remain simultaneously visible:</p>
 <ul>
 <li><strong><code>Spacebar</code></strong>: Place generic <strong>Zoom / Calibration marker</strong>. Used in pairs (or as a single right-hand boundary from the current left screen edge) to zoom with <strong><code>E</code></strong> (<a href="#42-horizontal-panning--zooming">Section 4.2</a>), and in pairs for 2-point energy calibration via the <strong><code>Cal2P</code></strong> toolbar button (<a href="#73-fast-2-point--linear-calibration-routines-k--cal2p">Section 7.3</a>).</li>
-<li><strong><code>B</code></strong>: Place <strong>Background boundary marker</strong>. Placed in consecutive <code>[left, right]</code> pairs; each completed pair shades a micro-stippled background estimation window used by <strong><code>CB</code></strong>, <strong><code>CJ</code></strong> (<a href="#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog">Section 5.3</a>), and multi-peak Gaussian fits (<strong><code>CG</code> / <code>CV</code></strong> in <a href="#6-advanced-peak-fitting--multiplet-deconvolution">Chapter 6</a>). Cleared with <strong><code>ZB</code></strong> and redrawn with <strong><code>MB</code></strong>.</li>
+<li><strong><code>B</code></strong>: Place <strong>Background boundary marker</strong>. Placed in consecutive <code>[left, right]</code> pairs; each completed pair shades a micro-stippled background estimation window used by <strong><code>CB</code></strong>, <strong><code>CJ</code></strong> (<a href="#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog">Section 5.3</a>), and multi-peak Gaussian fits with <strong><code>CV</code></strong> (<strong><code>CG</code></strong> ignores them; <a href="#6-advanced-peak-fitting--multiplet-deconvolution">Chapter 6</a>). Cleared with <strong><code>ZB</code></strong> and redrawn with <strong><code>MB</code></strong>.</li>
 <li><strong><code>I</code></strong>: Place <strong>Integration ROI boundary marker</strong>. Placed in consecutive <code>[left, right]</code> pairs (shading the ROI interval) around photopeaks for gross (<strong><code>CI</code></strong>) and net background-subtracted (<strong><code>CJ</code></strong>) peak integration (<a href="#53-interactive-peak-integration-workflows-aj-cj-ci-cb--int-dialog">Section 5.3</a>). Cleared with <strong><code>ZI</code></strong> and redrawn with <strong><code>MI</code></strong>.</li>
 <li><strong><code>R</code></strong>: Place <strong>Fitting Range boundary marker</strong>. Up to two <code>R</code> markers define and shade the active <code>[left, right]</code> fitting window for multi-peak Gaussian deconvolution (<strong><code>CG</code> / <code>CV</code></strong> in <a href="#6-advanced-peak-fitting--multiplet-deconvolution">Chapter 6</a>) or quick 2-peak calibration via the <strong><code>K</code></strong> shortcut (<a href="#73-fast-2-point--linear-calibration-routines-k--cal2p">Section 7.3</a>). Cleared with <strong><code>ZR</code></strong> and redrawn with <strong><code>MR</code></strong>.</li>
 <li><strong><code>G</code> (or <code>+</code>)</strong> and <strong><code>-</code></strong>: Place or remove a <strong>Gaussian Peak Centroid marker</strong>. Pressing <strong><code>G</code></strong> or <strong><code>+</code></strong> drops an initial peak centroid seed at the cursor for multi-peak Gaussian fitting (<strong><code>CG</code> / <code>CV</code></strong> in <a href="#6-advanced-peak-fitting--multiplet-deconvolution">Chapter 6</a>); pressing <strong><code>-</code></strong> deletes the <code>G</code> marker closest to the cursor. All <code>G</code> markers are cleared with <strong><code>ZG</code></strong> and redrawn with <strong><code>MG</code></strong>.</li>
@@ -1501,7 +1501,7 @@ Because raw binary and ASCII spectrum files do not contain format headers, the <
 </li>
 <li>
 <p><strong>Linear Background Estimation (<code>CB</code>, <code>CJ</code> &amp; <code>CV</code> Shared Regression Engine)</strong>:
-   Background markers (<strong><code>B</code></strong>) are placed in consecutive pairs $[b_{1,\text{left}}, b_{1,\text{right}}], [b_{2,\text{left}}, b_{2,\text{right}}], \dots$ defining arbitrary background intervals on either side of the peak(s). Across all $N_{bg}$ channels enclosed by these background marker pairs, <strong><code>CB</code></strong>, <strong><code>CJ</code> / <code>AJ</code></strong>, and <strong><code>CV</code> / <code>CG</code></strong> share the exact same linear regression solver $B(x) = m \cdot x + c$, with <strong>OLS</strong> as the default and three selectable weighting schemes in the <strong><code>CJ</code></strong> and <strong><code>CV</code> / <code>CG</code></strong> dialogs:</p>
+   Background markers (<strong><code>B</code></strong>) are placed in consecutive pairs $[b_{1,\text{left}}, b_{1,\text{right}}], [b_{2,\text{left}}, b_{2,\text{right}}], \dots$ defining arbitrary background intervals on either side of the peak(s). Across all $N_{bg}$ channels enclosed by these background marker pairs, <strong><code>CB</code></strong>, <strong><code>CJ</code> / <code>AJ</code></strong>, and <strong><code>CV</code></strong> share the exact same linear regression solver $B(x) = m \cdot x + c$, with <strong>OLS</strong> as the default and three selectable weighting schemes in the <strong><code>CJ</code></strong> and <strong><code>CV</code></strong> dialogs:</p>
 <ul>
 <li><strong>OLS (Unbiased Default, $w_k = 1$)</strong>: Equal weighting across all selected background channels—free of Neyman's low-count downward bias:
   $$m = \frac{\sum_{k=1}^{N_{bg}} (x_k - \bar{x})(y_k - \bar{y})}{\sum_{k=1}^{N_{bg}} (x_k - \bar{x})^2}, \quad c = \bar{y} - m \cdot \bar{x}$$</li>
@@ -1605,8 +1605,8 @@ For publication-grade uncertainties on asymmetric or overlapping peaks, use the 
 <ol>
 <li><strong>Mark the Fit Range (<code>R</code>)</strong>: Place two <strong><code>R</code></strong> markers enclosing the entire peak or multiplet cluster (<code>ZR</code> clears <code>R</code> markers; <code>MR</code> redraws them).</li>
 <li><strong>Place Peak Centroid Seeds (<code>G</code> / <code>+</code> and <code>-</code>)</strong>: Hover over each visible peak apex inside the <code>R</code> window and press <strong><code>G</code></strong> (or <strong><code>+</code></strong>) to drop a Gaussian seed marker at the exact sub-channel cursor position (supporting fractional positions for tight doublets, while <code>R</code> and <code>B</code> snap to integer bin boundaries). Press <strong><code>-</code></strong> to delete the nearest <code>G</code> marker to the cursor (<code>ZG</code> clears all <code>G</code> markers). <em>(Any <code>G</code> marker outside the <code>[R_min, R_max]</code> range is automatically discarded before fitting.)</em></li>
-<li><strong>Mark Background Sidebands (<code>B</code>, Optional)</strong>: Place one or more <strong><code>B</code></strong> pairs on flat background regions flanking the fit window (<code>ZB</code> clears <code>B</code> markers). If no <strong><code>B</code></strong> markers are placed, NuTrackN follows classic GASPware behavior by estimating the initial linear baseline from robust 3-bin medians at the left and right <code>R</code> boundaries.</li>
-<li><strong>Run the Fit (<code>CV</code>, <code>CG</code>, or <code>Fit</code> Toolbar Button)</strong>: Press <strong><code>CV</code></strong> or <strong><code>CG</code></strong> (or click <strong><code>Fit</code></strong> on the toolbar) to fit all seeded peaks simultaneously. NuTrackN draws the composite fit curve, long-dashed individual peak components (for multiplets), baseline, and peak labels—while clearing the <code>R</code> hatching underneath the fit curve so the spectrum and components remain unobstructed—prints the results table to the console/terminal/disk log, and opens the floating <strong>Multi-Peak Fit Parameters</strong> dialog.</li>
+<li><strong>Mark Background Sidebands (<code>B</code>, Optional)</strong>: Place one or more <strong><code>B</code></strong> pairs on flat background regions flanking the fit window (<code>ZB</code> clears <code>B</code> markers). <strong><code>CV</code></strong> fits a straight line to the <code>B</code> regions and holds it fixed under the peaks. If no <strong><code>B</code></strong> markers are placed, NuTrackN follows Xtrackn: the background is held on the straight line through the counts of the first and last channel of the <code>R</code> region.</li>
+<li><strong>Run the Fit (<code>CV</code>, <code>CG</code>, or <code>Fit</code> Toolbar Button)</strong>: Press <strong><code>CV</code></strong> (or click <strong><code>Fit</code></strong> on the toolbar) to fit with the <code>B</code> background, or <strong><code>CG</code></strong> to ignore any <code>B</code> markers and use the <code>R</code> end-channel line, as Xtrackn's <code>CG</code> does. All seeded peaks are fitted simultaneously, and the fit uses the whole <code>R</code> region whatever part of it is currently zoomed in. Each peak's area is the full Gaussian area $\sqrt{2\pi}\,A\,\sigma$, not only the part inside the <code>R</code> region. NuTrackN draws the composite fit curve, long-dashed individual peak components (for multiplets), baseline, and peak labels—while clearing the <code>R</code> hatching underneath the fit curve so the spectrum and components remain unobstructed—prints the results table to the console/terminal/disk log, and opens the floating <strong>Multi-Peak Fit Parameters</strong> dialog.</li>
 <li><strong>Interactive Constraints, Compton Step &amp; Background Method</strong>: Inside <strong>Multi-Peak Fit Parameters</strong>, you can:<ul>
 <li>Select the <strong>Init Method</strong> for explicit <code>B</code> sidebands (<strong>OLS (Default)</strong>, <strong>2-Pass IRLS</strong>, or <strong>Poisson WLS (<code>1/y</code>)</strong>).</li>
 <li>Toggle <strong>Use Compton step (ERFC)</strong> (unchecked by default) to switch from a linear baseline to a flat baseline plus an amplitude-weighted ERFC Compton step $B_{\text{step}}(x) = \frac{S}{2}\sum_{i=1}^{N}\frac{A_i}{\sum_j A_j}\operatorname{erfc}\!\left(\frac{x - \mu_i}{\sqrt{2}\sigma_i}\right)$. When two-sided <code>B</code> markers are placed, the baseline and step height are anchored directly to the left and right <code>B</code> sideband medians.</li>
@@ -1874,7 +1874,7 @@ $$\text{FWHM}_E = \left|E\!\left(x_0 + \frac{\text{FWHM}_{ch}}{2}\right) - E\!\l
 <li><strong>Pass 1</strong>: For each checked line, NuTrackN predicts its channel (step 2), takes the highest bin within the window, requires it to stand at least 5 counts above the lower of the two window-edge bins, and fits a Gaussian plus linear background (falling back to a pure Gaussian if that fit fails). A fit is accepted when its centroid stays inside the fit window and its FWHM lies between <code>0.8</code> and <code>50</code> channels.</li>
 <li><strong>Shared peaks</strong>: If two lines end up fitted to the same peak (centroids closer than half a FWHM — typically a weak line next to a strong one within the window), only the line predicted closer to it keeps the fit; the other is marked <code>Shared peak</code> and left to Pass 2.</li>
 <li><strong>Pass 2</strong>: If at least two peaks matched, every line is re-predicted from them (quadratic from 4 matched peaks, linear otherwise) and searched again in a narrow window of $\pm\max(3,\ 0.75\,\text{FWHM})$ channels (never wider than <code>Window</code>). This recovers missed lines and resolves close pairs such as 152Eu 1085.8 / 1089.7 keV; the shared-peak check is applied again afterwards.</li>
-<li><strong>Coupled refit</strong> (<code>Coupled</code> engine): all matched peaks are refitted at once with the same engine AR uses (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>), a port of legacy Xtrackn <code>boundfit</code>. Peak positions are not free: they follow one shared calibration polynomial (quadratic when the requested order is ≥ 2 and at least 4 peaks matched — 3 with <strong><code>Allow exact fit</code></strong> — otherwise linear), and every peak width follows one shared $\sigma^2(E) = w_0 + w_1 E$. Each peak keeps only its own amplitude, and each fit region its own flat background (shaped by a SNIP continuum estimate; overlapping regions are merged). The fit maximises a Poisson likelihood in two passes — widths frozen, then released — so strong peaks steady the positions of weak ones. The reported centroid is the background-subtracted centroid of the data within $\pm 1.8\sigma$ of the coupled position. If the coupled fit fails (it handles at most 32 peaks), DT keeps the independent fits, says so next to the RMS residual, and logs the reason in the console.</li>
+<li><strong>Coupled refit</strong> (<code>Coupled</code> engine): all matched peaks are refitted at once with the same engine AR uses (<a href="#8-in-beam-run-by-run-drift-alignment">Section 8</a>), a port of legacy Xtrackn <code>boundfit</code>. Peak positions are not free: they follow one shared calibration polynomial (quadratic when the requested order is ≥ 2 and at least 4 peaks matched — 3 with <strong><code>Allow exact fit</code></strong> — otherwise linear), and every peak width follows one shared $\sigma^2(E) = w_0 + w_1 E$. Each peak keeps only its own amplitude, and each fit region its own flat background (shaped by a SNIP continuum estimate; overlapping regions are merged). The fit maximises a Poisson likelihood in two passes — widths frozen, then released — so strong peaks steady the positions of weak ones. The reported centroid is the coupled position itself, as in Xtrackn <code>boundfit</code>; the calibration is fitted to these positions. Because they follow the shared polynomial, each line's <strong><code>Recal</code></strong>, <strong><code>ΔE</code></strong> and the RMS residual are taken from the line's own single-peak fit instead, so a wrongly assigned peak still shows up as a large residual. If the coupled fit fails (it handles at most 32 peaks), DT keeps the independent fits, says so next to the RMS residual, and logs the reason in the console.</li>
 <li>The <strong>Status</strong> column reports <code>✓ Matched</code>, <code>Low Counts</code> (no acceptable peak), <code>Out of Range</code> (predicted outside the spectrum), <code>Shared peak</code> (lost a peak to a closer line), or <code>Excluded</code>. Every trace starts from scratch: lines excluded at trace time carry no old fit results.</li>
 </ul>
 </li>

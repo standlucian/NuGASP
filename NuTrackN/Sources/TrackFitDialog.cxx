@@ -440,7 +440,9 @@ void evaluateResiduals(std::vector<TrackFitPeakResult> &peaks,
 
     for (auto &res : peaks) {
         if (res.fittedCentroid > 0.0) {
-            double c = res.fittedCentroid;
+            // The residual is taken at the line's own single-peak fit: with the Coupled engine the fitted
+            // positions follow the calibration polynomial and would show no residual, hiding a wrong peak.
+            double c = (res.singleCentroid > 0.0) ? res.singleCentroid : res.fittedCentroid;
             double eCalc = 0.0;
             double cp = 1.0;
             for (int p = 0; p < nPar; ++p) {
@@ -1473,6 +1475,7 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
             return false;
         }
         outRes.fittedCentroid = pureGaus.GetParameter(1);
+        outRes.singleCentroid = outRes.fittedCentroid;
         outRes.centroidErr = pureGaus.GetParError(1);
         double sig = std::abs(pureGaus.GetParameter(2));
         outRes.fwhmChannel = sig * 2.354820;
@@ -1486,6 +1489,7 @@ bool TrackFitDialog::fitPeakAtChannel(double expectedCh, double searchTolCh, dou
     }
 
     outRes.fittedCentroid = gfit.GetParameter(1);
+    outRes.singleCentroid = outRes.fittedCentroid;
     outRes.centroidErr = gfit.GetParError(1);
     double sig = std::abs(gfit.GetParameter(2));
     outRes.fwhmChannel = sig * 2.354820;
@@ -1542,6 +1546,7 @@ int TrackFitDialog::runTrace(QString &warning)
 
     auto clearFit = [](TrackFitPeakResult &res) {
         res.fittedCentroid = 0.0;
+        res.singleCentroid = 0.0;
         res.centroidErr = 0.0;
         res.fwhmChannel = 0.0;
         res.fwhmEnergy = 0.0;

@@ -530,6 +530,7 @@ QMainCanvas::QMainCanvas(QWidget *parent)
     connect(canvas, &QRootCanvas::requestShowGateMarkers, this, &QMainCanvas::showGateMarkers);
     connect(canvas, &QRootCanvas::requestGateCut, this, &QMainCanvas::onGateCMClicked);
     connect(canvas, &QRootCanvas::requestFitGauss, this, &QMainCanvas::fitGauss);
+    connect(canvas, &QRootCanvas::requestFitGaussNoBackground, this, &QMainCanvas::fitGaussNoBackground);
     connect(canvas, &QRootCanvas::requestPeakSearch, this, &QMainCanvas::searchPeaks);
     connect(canvas, &QRootCanvas::requestDeletePeakMarkers, this, &QMainCanvas::deletePeakMarkers);
     connect(canvas, &QRootCanvas::requestShowPeakMarkers, this, &QMainCanvas::showPeakMarkers);
@@ -1506,7 +1507,9 @@ bool QMainCanvas::executeMacroCommand(const QString &token)
         areaFunction();
     } else if (t == "CJ") {
         areaFunctionWithBackground(true);
-    } else if (t == "CG" || t == "CV") {
+    } else if (t == "CG") {
+        fitGaussNoBackground();
+    } else if (t == "CV") {
         fitGauss();
     } else if (t == "AG") {
         autoFit(static_cast<int>(mousePilgrimX), static_cast<int>(mousePilgrimY));

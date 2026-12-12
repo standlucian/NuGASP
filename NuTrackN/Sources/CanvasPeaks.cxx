@@ -19,12 +19,27 @@
 #include <vector>
 
 //==============================================================================
-// QMainCanvas::fitGauss
+// QMainCanvas::fitGauss (CV)
 //==============================================================================
-// Delegates multi-peak Gaussian fitting with background to the PeakFit module.
+// Multi-peak Gaussian fit; the background comes from the 'B' markers when they
+// are set, otherwise from the R region ends (as Xtrackn CV).
 //==============================================================================
 void QMainCanvas::fitGauss()
 {
+    m_gaussFitIgnoreBkgMarkers = false;
+    runMultiPeakFit(this);
+}
+
+//==============================================================================
+// QMainCanvas::fitGaussNoBackground (CG)
+//==============================================================================
+// Multi-peak Gaussian fit that ignores the 'B' markers: the background is the
+// straight line through the counts of the two R region end channels (as Xtrackn
+// CG, IFBGD=0).
+//==============================================================================
+void QMainCanvas::fitGaussNoBackground()
+{
+    m_gaussFitIgnoreBkgMarkers = true;
     runMultiPeakFit(this);
 }
 

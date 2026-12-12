@@ -977,8 +977,11 @@ void QRootCanvas::keyPressEvent(QKeyEvent *event)
                 emit requestIntegrationWithBackground();
                 break;
             case Qt::Key_G:
+                // C + G: Gaussian multi-peak fit, background from the R region ends ('B' markers ignored)
+                emit requestFitGaussNoBackground();
+                break;
             case Qt::Key_V:
-                // C + G or C + V: Gaussian multi-peak fit over marked region
+                // C + V: Gaussian multi-peak fit, background from the 'B' markers when present
                 emit requestFitGauss();
                 break;
             case Qt::Key_P:

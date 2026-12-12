@@ -1444,31 +1444,15 @@ bool RunByRunEngine::fitSpectrumBound(const std::vector<double> &spectrum,
             : 1.0;
         double centErr = std::clamp(statErr * bkgFactor, 0.02, 0.40);
 
-        // Refine observed peak centroid from local continuum-subtracted data around boundPo (+- 1.8*sigma)
-        const int c1Mom = std::max(1, static_cast<int>(std::floor(boundPo - 1.8 * sigma)));
-        const int c2Mom = std::min(totalBins - 2, static_cast<int>(std::ceil(boundPo + 1.8 * sigma)));
-        double sumObsNet = 0.0, sumObsNetX = 0.0;
-        for (int ch = c1Mom; ch <= c2Mom; ++ch) {
-            const double xCenter = static_cast<double>(ch) + 0.5;
-            const double bgVal = useSnipChord
-                ? std::max(0.0, bkgMean + slopeSnip * (xCenter - xCenterReg))
-                : bkgMean;
-            const double netVal = std::max(0.0, spectrum[ch] - bgVal);
-            sumObsNet += netVal;
-            sumObsNetX += netVal * xCenter;
-        }
-        double refinedCentroid = boundPo;
-        if (sumObsNet > 3.0) {
-            const double obsCh = sumObsNetX / sumObsNet;
-            refinedCentroid = std::clamp(obsCh, boundPo - sigma, boundPo + sigma);
-        }
-
         const int aIdx = seed.anchorIdx;
 
         FittedAnchor fa;
         fa.energy = seed.energy;
         fa.energyErr = seed.energyErr;
-        fa.centroidCh = refinedCentroid;
+        // The fitted (bound) position, as Xtrackn's boundfit reports it. A background-subtracted centre of
+        // gravity used to replace it here; its channel window sat half a channel right of the peak on average,
+        // biasing centroids by +0.05..+0.1 ch (found by the Xtrackn cross-check, 2026-12-12).
+        fa.centroidCh = boundPo;
         fa.centroidErrCh = centErr;
         fa.fwhmCh = fwhm;
         fa.amplitude = ampl;

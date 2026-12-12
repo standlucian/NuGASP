@@ -44,6 +44,41 @@
 #include <TList.h>
 #include <Math/MinimizerOptions.h>
 
+namespace {
+//==============================================================================
+// AxisRangeGuard
+//==============================================================================
+// TH1::Fit only uses the bins inside the x axis zoom range. The guard clears that
+// range for the duration of a fit, so the result depends on the markers alone,
+// and puts the user's zoom back afterwards (on restore() or destruction).
+//==============================================================================
+class AxisRangeGuard {
+public:
+    explicit AxisRangeGuard(TH1 *h) : m_axis(h ? h->GetXaxis() : nullptr) {
+        if (m_axis && m_axis->TestBit(TAxis::kAxisRange)) {
+            m_first = m_axis->GetFirst();
+            m_last = m_axis->GetLast();
+            m_active = true;
+            m_axis->SetRange(0, 0);
+        }
+    }
+    ~AxisRangeGuard() { restore(); }
+    void restore() {
+        if (m_active) {
+            m_axis->SetRange(m_first, m_last);
+            m_active = false;
+        }
+    }
+    AxisRangeGuard(const AxisRangeGuard &) = delete;
+    AxisRangeGuard &operator=(const AxisRangeGuard &) = delete;
+private:
+    TAxis *m_axis = nullptr;
+    Int_t m_first = 0;
+    Int_t m_last = 0;
+    bool m_active = false;
+};
+}
+
 // Dynamic hatched polygon spanning from a fitted curve y(x) up to the active pad's
 // top frame (yMax), leaving the area underneath the fit curve completely unhatched.
 // Clamps both X and Y to gPad's visible frame on every Paint() to prevent X11 overflow.
@@ -815,10 +850,12 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 
     // Fit with Poisson Likelihood + Bin Integration ("Q R S I L N"), fallback to standard Chi2 ("Q M R S N")
     // Option "N" prevents ROOT from attaching/drawing duplicate cloned TF1 copies onto hist->GetListOfFunctions().
+    AxisRangeGuard zoomGuard(hist);   // fit independent of the current zoom
     TFitResultPtr fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L N", "");
     if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
         fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S N", "");
     }
+    zoomGuard.restore();
 
     bkgSlope = mainCanvas->gaussianWithBackgroundFunction->GetParameter(3);
     bkg0     = mainCanvas->gaussianWithBackgroundFunction->GetParameter(4);
@@ -909,10 +946,12 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
             mainCanvas->gaussianWithBackgroundFunction->FixParameter(2, fixedSigmaCh);
         }
 
+        AxisRangeGuard zoomGuard2(hist);
         fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q R S I L N", "");
         if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
             fitResult = hist->Fit(mainCanvas->gaussianWithBackgroundFunction, "Q M R S N", "");
         }
+        zoomGuard2.restore();
 
         gaussianSigma = std::abs(mainCanvas->gaussianWithBackgroundFunction->GetParameter(2));
         gaussianCenter = mainCanvas->gaussianWithBackgroundFunction->GetParameter(1);
@@ -1176,17 +1215,18 @@ void runAutoFit(QMainCanvas *mainCanvas, int x, int y)
 // adhering to legacy GASP / XTrackN standards:
 //
 // 1. Validates and sanitizes background, range, and Gaussian centroid markers.
-// 2. If background markers ('B') are present (>=2), pre-fits linear background
-//    over background intervals and fixes parameters (like GASP when IFBGD=1).
-//    If no background markers are present, estimates baseline from range boundaries
-//    and leaves background parameters FREE to fit (like GASP when IFBGD=0).
+// 2. If background markers ('B') are present (>=2) and the command is CV, pre-fits
+//    a linear background over the background intervals and fixes it (GASP IFBGD=1).
+//    For CG, or when no background markers are present, the background is fixed on
+//    the straight line through the counts of the two R end channels (GASP IFBGD=0).
 // 3. Links all Gaussian peaks in the range to a single COMMON width parameter
 //    (sigma, par[2]), replicating the GASP GFFUN formulation.
 // 4. Assembles composite function:
 //      F(x) = BkgSlope*x + BkgConst + sum_i( Amp_i * exp( -0.5 * ((x - Mean_i)/Sigma)^2 ) )
 // 5. Fits with Minuit (Q M R S), with adaptive strategy/tolerance retries if needed.
 // 6. Post-fit: extracts individual peak integrals, sub-covariance matrices,
-//    and combines peak error with background uncertainty:
+//    and combines peak error with background uncertainty. Peak areas are the full
+//    Gaussian areas A*sigma*sqrt(2*pi), as Xtrackn reports them:
 //      sigma_total = sqrt( sigma_fit^2 + sigma_bkg^2 )
 // 7. Outputs monospace analysis table to CommandPrompt and stdout, and renders peak badges.
 //==============================================================================
@@ -1228,8 +1268,9 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         mainCanvas->m_peakFixedStates.assign(nPeaks, PeakParamState{});
     }
 
-    // Check whether explicit background intervals were marked ('B' markers)
-    const bool hasExplicitBkg = (mainCanvas->background_markers.size() >= 2);
+    // Check whether explicit background intervals were marked ('B' markers); CG ignores them
+    const bool hasExplicitBkg = !mainCanvas->m_gaussFitIgnoreBkgMarkers &&
+                                (mainCanvas->background_markers.size() >= 2);
     const bool useStep = (!mainCanvas->m_bkgFixed && mainCanvas->m_multiPeakUseStep) ||
                          (mainCanvas->m_bkgFixed && mainCanvas->m_bkgStepVal > 0.0);
 
@@ -1296,15 +1337,18 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
         mainCanvas->m_bkgStepVal = 0.0;
     } else {
-        // GASP behavior when no background markers are set:
-        // Estimate initial linear baseline connecting range boundary channels using robust local medians
-        const Double_t dx = (r1 != r0) ? (r1 - r0) : 1.0;
-        const Double_t estSlope = (y1 - y0) / dx;
-        const Double_t estIntercept = y0 - estSlope * r0;
+        // GASP behavior without background markers (IFBGD=0): the background is the straight
+        // line through the counts of the first and last channel of the R region, held fixed.
+        const Double_t xe0 = activeHist->GetBinCenter(bin0);
+        const Double_t xe1 = activeHist->GetBinCenter(bin1);
+        const Double_t ye0 = activeHist->GetBinContent(bin0);
+        const Double_t ye1 = activeHist->GetBinContent(bin1);
+        const Double_t estSlope = (xe1 != xe0) ? (ye1 - ye0) / (xe1 - xe0) : 0.0;
+        const Double_t estIntercept = ye0 - estSlope * xe0;
 
         mainCanvas->backgroundA0 = estIntercept;
         mainCanvas->backgroundA1 = estSlope;
-        mainCanvas->backgroundIntegral = 0.5 * (y0 + y1) * (std::abs(r1 - r0) + 1.0);
+        mainCanvas->backgroundIntegral = 0.5 * (ye0 + ye1) * (std::abs(r1 - r0) + 1.0);
         mainCanvas->backgroundIntegralError = 0.0;
         mainCanvas->m_bkgSlopeVal = mainCanvas->backgroundA1;
         mainCanvas->m_bkgInterceptVal = mainCanvas->backgroundA0;
@@ -1444,9 +1488,9 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         fullFunction->FixParameter(0, mainCanvas->backgroundA1);
         fullFunction->FixParameter(1, mainCanvas->backgroundA0);
     } else {
-        // Free background parameters initialized from range endpoints (GASP standard)
-        fullFunction->SetParameter(0, mainCanvas->backgroundA1);
-        fullFunction->SetParameter(1, mainCanvas->backgroundA0);
+        // Background fixed on the line through the R end channels (GASP IFBGD=0)
+        fullFunction->FixParameter(0, mainCanvas->backgroundA1);
+        fullFunction->FixParameter(1, mainCanvas->backgroundA0);
     }
 
     // Initialize individual peak amplitudes, centroids, and widths
@@ -1506,6 +1550,8 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
     // Run Minuit fit with Poisson Likelihood + Bin Integration ("Q R S I L N"), fallback to ("Q M R S N")
     // Option "N" avoids attaching duplicate cloned TF1 copies onto activeHist->GetListOfFunctions().
+    // The zoom range is cleared during the fit so the result depends on the markers only.
+    AxisRangeGuard zoomGuard(activeHist);
     TFitResultPtr fitResult = activeHist->Fit(fullFunction, "Q R S I L N", "");
     if (!fitResult.Get() || (!fitResult->IsValid() && fitResult->Status() != 0)) {
         fitResult = activeHist->Fit(fullFunction, "Q M R S N", "");
@@ -1540,6 +1586,7 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
         ROOT::Math::MinimizerOptions::SetDefaultTolerance(0.01);
         ROOT::Math::MinimizerOptions::SetDefaultMaxFunctionCalls(1630);
     }
+    zoomGuard.restore();
 
     // Post-fit background evaluation
     if (useStep) {
@@ -1595,9 +1642,9 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
     }
     mainCanvas->backgroundIntegral = bkgTF1.Integral(r0, r1 + 1.0);
 
-    // When background is jointly fitted (!hasExplicitBkg), the full fit covariance matrix already
-    // propagates background uncertainty into each peak's analyticGaussianAreaError(). Only add
-    // backgroundIntegralError externally when background was pre-fitted from explicit 'B' sidebands.
+    // Only add backgroundIntegralError externally when the background was pre-fitted from explicit
+    // 'B' sidebands. The R end-channel line (GASP IFBGD=0) carries no background error, as in Xtrackn;
+    // a jointly fitted step background is already in the fit covariance matrix.
     if (!hasExplicitBkg || mainCanvas->m_bkgFixed || useStep) {
         mainCanvas->backgroundIntegralError = 0.0;
     }
@@ -1896,7 +1943,8 @@ void runMultiPeakFit(QMainCanvas *mainCanvas)
 
         const Double_t peakCenter = fullFunction->GetParameter(meanIdx);
         const Double_t centerErr  = fullFunction->GetParError(meanIdx);
-        const Double_t peakArea   = tempGaussFunction.Integral(r0, r1 + 1.0);
+        // Full Gaussian area (Xtrackn standard), not truncated to the R region
+        const Double_t peakArea   = std::abs(fullFunction->GetParameter(ampIdx)) * curSigma * std::sqrt(2.0 * M_PI);
         peakCenters[i] = peakCenter;
 
         Double_t dispEnergy = peakCenter;

@@ -230,6 +230,7 @@ signals:
    void requestShowGateMarkers();
    void requestGateCut();
     void requestFitGauss();
+    void requestFitGaussNoBackground();
     void requestPeakSearch();
     void requestDeletePeakMarkers();
     void requestShowPeakMarkers();
@@ -414,6 +415,7 @@ public slots:
     void deleteGateMarkers();
     void showGateMarkers();
     void fitGauss();
+    void fitGaussNoBackground();
     void searchPeaks();
     void searchPeaksWithParams(double sigma, double threshold);
     void deletePeakMarkers();
@@ -599,6 +601,7 @@ protected:
     QDoubleSpinBox *spinBkgStep = nullptr;
     QTimer *bkgDebounceTimer = nullptr;
     bool m_uncoupleWidths{false};
+    bool m_gaussFitIgnoreBkgMarkers{false};   // CG: ignore 'B' markers (Xtrackn IFBGD=0)
     bool m_bkgFixed{false};
     bool m_autoFitStepOverride{false};
     bool m_autoFitUseStep{false};
