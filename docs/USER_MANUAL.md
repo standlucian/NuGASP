@@ -64,7 +64,7 @@
 - [8. In-Beam Run-by-Run Drift Alignment](#8-in-beam-run-by-run-drift-alignment)
     - [8.1 Gain Drift in Long Experiments, and What AR Does](#81-gain-drift-in-long-experiments-and-what-ar-does)
     - [8.2 Sequence Preparation & Anchor Peak Configuration](#82-sequence-preparation--anchor-peak-configuration)
-    - [8.3 Automated Drift Tracking Engine](#83-automated-drift-tracking-engine)
+    - [8.3 Running the Alignment](#83-running-the-alignment)
     - [8.4 Status Interpretation: OK, INTERVENE, and FAILED](#84-status-interpretation-ok-intervene-and-failed)
     - [8.5 The Interactive Intervention Dialog & Live Floating Canvas HUD](#85-the-interactive-intervention-dialog--live-floating-canvas-hud)
     - [8.6 High-Statistics Chunking & Hardware Jump-Aware Smoothing](#86-high-statistics-chunking--hardware-jump-aware-smoothing)
@@ -1232,7 +1232,7 @@ A spread of 3.2 channels is 1.6 keV, comparable to the FWHM of an HPGe detector 
 **The workflow:**
 
 1. Choose the run files, the nominal dispersion and the anchor lines ([Section 8.2](#82-sequence-preparation--anchor-peak-configuration)).
-2. AR tracks the anchors through all runs and detectors automatically ([Section 8.3](#83-automated-drift-tracking-engine)).
+2. AR tracks the anchors through all runs and detectors automatically ([Section 8.3](#83-running-the-alignment)).
 3. Each detector and run is marked `OK`, `INTERVENE` or `FAILED` ([Section 8.4](#84-status-interpretation-ok-intervene-and-failed)).
 4. Fix the flagged ones in the intervention dialog ([Section 8.5](#85-the-interactive-intervention-dialog--live-floating-canvas-hud)). Runs with too few counts can be refined by summing neighbouring runs in chunks and smoothing, without crossing gain jumps ([Section 8.6](#86-high-statistics-chunking--hardware-jump-aware-smoothing)).
 5. Export the corrections ([Section 8.7](#87-export-formats-legacy-gasp-cal-vs-extended-multi-order-ucal)).
@@ -1266,13 +1266,29 @@ Before you start, the in-beam runs must already be sorted with a calibration fro
     - **`Search Window`**: `2.5` × FWHM by default (adjustable `1`–`10` ×, at least `5` ch);
     - **`Min Peak Counts`**: `5 %` of the fitted peak area by default (adjustable `0.5`–`100 %`, at least `5`).
     - Anchors that cannot be fitted keep their values; a message says how many were updated.
-9. Click **`▶ Start Run-by-Run Calibration`** ([Section 8.3](#83-automated-drift-tracking-engine)).
+9. Click **`▶ Start Run-by-Run Calibration`** ([Section 8.3](#83-running-the-alignment)).
 
-### 8.3 Automated Drift Tracking Engine
-Click **Run Calibration**:
-- The engine (`RunByRunEngine`) processes all detector trajectories across all runs asynchronously in background threads without freezing the user interface (and supports non-blocking cancellation at any time).
-- For each `(Run, Detector)` pair, the engine searches within the $\pm \Delta ch$ window around the last valid centroid trajectory, initializes peak parameters, and executes a Poisson-likelihood Gaussian + Compton step fit.
-- If a run fails quality checks (e.g., beam trip or low statistics), the engine can automatically inherit the calibration from the most recent valid run (`isFallbackFromPrevious`) and record the source run index (`fallbackSourceRun`).
+### 8.3 Running the Alignment
+Click **`▶ Start Run-by-Run Calibration`**. AR checks that runs were found, that there are at least 2 anchors and that `From` ≤ `To`. If remote runs are still downloading, the start is queued and begins when they are all in.
+
+The grid (rows: runs, columns: detectors) fills as results arrive: every cell starts as `Pending` and becomes `GOOD`, `INTERVENE` or `FAIL` ([Section 8.4](#84-status-interpretation-ok-intervene-and-failed)). Detectors are processed in parallel, one per processor thread; each detector goes through its runs in order. The results do not depend on the number of threads.
+
+For each run of a detector, AR:
+
+1. reads the detector's spectrum (unreadable: `FAIL`);
+2. removes the smooth continuum (SNIP), leaving the peaks;
+3. predicts the anchor channels by matching these peaks to those of the last run that succeeded for this detector (shift and gain change, like Xtrackn CT's gain pre-fit). The first run starts from the table's `Initial Channel`;
+4. looks for each anchor within its `Search Window` of the prediction; if it is not there, near its previous channel, near $E/D$, and finally within `Max Drift`;
+5. fits all anchors together, as Xtrackn `boundfit` does: their positions lie on one calibration line (or parabola), their widths follow $\sigma^2 = w_0 + w_1 E$, and each fit region has its own background (level near its edge channels, slope from the SNIP continuum). The fit maximises a Poisson likelihood;
+6. accepts the run if at least 2 anchors (3 for quadratic) reach their `Min Peak Counts`, no anchor is more than `Max Drift` from both its predicted and its initial channel, every FWHM lies between 0.4 ch and 2.5 × `Expected FWHM`, and the anchors' average $\chi^2/\text{ndf}$ is at most `Max χ²/ndf`. The run's correction $E/D = a_0 + a_1\,ch\;(+\,a_2\,ch^2)$ then maps the fitted positions onto the anchor energies.
+
+A run that succeeds becomes the reference for the next one. A failed run is skipped: the next run is compared with the last successful one.
+
+**A failed run gets no calibration.** It is left out of the exported `.cal` file, and gsort then drops that detector in that run ([Section 8.7](#87-export-formats-legacy-gasp-cal-vs-extended-multi-order-ucal)). Review `FAIL` and `INTERVENE` cells before exporting ([Sections 8.4](#84-status-interpretation-ok-intervene-and-failed)–[8.5](#85-the-interactive-intervention-dialog--live-floating-canvas-hud)).
+
+**`⬛ Cancel`** stops after the spectra being fitted. Detectors already started keep their finished runs; the others stay `Pending`. During a remote download, Cancel stops the download.
+
+When the batch ends, the status line gives the counts of good, intervene and failed cells. If any need attention, a report window lists them. **`⚡ Re-Calibrate with Chunks`** (Pass 2, [Section 8.6](#86-high-statistics-chunking--hardware-jump-aware-smoothing)) and the export buttons become available.
 
 ### 8.4 Status Interpretation: OK, INTERVENE, and FAILED
 Each `(Run, Detector)` cell in the sequence matrix is classified into one of three operational states, backed by specific diagnostic status codes (`RunCalibStatus`):

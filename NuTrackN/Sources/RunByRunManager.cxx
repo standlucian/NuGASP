@@ -212,9 +212,7 @@ void DetectorDriftPlotWidget::mouseMoveEvent(QMouseEvent *event)
 
         const auto &pt = m_points[m_hoveredIndex];
         QString statusHtml;
-        if (pt.isFallback) {
-            statusHtml = QString("<font color='#ffa726'><b>Fallback from Run %1</b></font>").arg(pt.fallbackSourceRun);
-        } else if (pt.isValid) {
+        if (pt.isValid) {
             statusHtml = "<font color='#4caf50'><b>Fit Success</b></font>";
         } else if (pt.status == RunCalibStatus::BadChi2) {
             statusHtml = "<font color='#f57c00'><b>Requires Intervention (High &chi;&sup2;)</b></font>";
@@ -660,9 +658,7 @@ void DetectorDriftPlotWidget::paintEvent(QPaintEvent *event)
         } else {
             double rad = isHovered ? 6.0 : 4.0;
             QColor ptColor;
-            if (pt.isFallback) {
-                ptColor = QColor("#ffa726"); // Amber
-            } else if (pt.isValid) {
+            if (pt.isValid) {
                 ptColor = QColor("#4caf50"); // Green
             } else if (pt.status == RunCalibStatus::BadChi2) {
                 ptColor = QColor("#f57c00"); // Orange for Intervene
@@ -2188,7 +2184,7 @@ void RunByRunManager::onRunProcessed(int detId, int runIndex, int totalRuns, con
 
     double nomG = (result.nominalGain > 0.0) ? result.nominalGain : ((m_spinDispersion && m_spinDispersion->value() > 0.0) ? m_spinDispersion->value() : 1.0);
 
-    if (result.status == RunCalibStatus::Success && !result.isFallbackFromPrevious) {
+    if (result.status == RunCalibStatus::Success) {
         item->setText("GOOD");
         item->setBackground(QBrush(QColor("#2e7d32"))); // Green
         item->setForeground(QBrush(Qt::white));
@@ -2215,16 +2211,6 @@ void RunByRunManager::onRunProcessed(int detId, int runIndex, int totalRuns, con
                           .arg(result.chi2NDF, 0, 'f', 2);
         }
         item->setToolTip(tipText);
-    } else if (result.isFallbackFromPrevious) {
-        item->setText(QString("~%1 (R%2)").arg(result.a1, 0, 'f', 4).arg(result.fallbackSourceRun));
-        item->setBackground(QBrush(QColor("#e65100"))); // Amber / Orange
-        item->setForeground(QBrush(Qt::white));
-        item->setToolTip(QString("Run: %1 | Det: %2 [FALLBACK: Adopted Run %3]\nNominal: %4 keV/ch\na0: %5 ch\na1: %6\nNote: %7")
-                             .arg(result.runFileName).arg(detId).arg(result.fallbackSourceRun)
-                             .arg(nomG, 0, 'f', 2)
-                             .arg(result.a0, 0, 'f', 4)
-                             .arg(result.a1, 0, 'f', 6)
-                             .arg(result.failureReason));
     } else if (result.status == RunCalibStatus::BadChi2) {
         item->setText(tr("INTERVENE"));
         item->setBackground(QBrush(QColor("#f57c00"))); // Vibrant Amber / Orange
@@ -2687,7 +2673,6 @@ void RunByRunManager::updatePlot(int detId)
             pt.gain = 0.0;
             pt.chi2ndf = 0.0;
             pt.status = RunCalibStatus::Success;
-            pt.isFallback = false;
             pt.isValid = false;
             uncalibPoints.push_back(pt);
         }
@@ -2729,8 +2714,6 @@ void RunByRunManager::updatePlot(int detId)
 
         pt.chi2ndf = res.chi2NDF;
         pt.status = res.status;
-        pt.isFallback = res.isFallbackFromPrevious;
-        pt.fallbackSourceRun = res.fallbackSourceRun;
         pt.isValid = (res.status == RunCalibStatus::Success);
         pt.isJumpBoundary = res.isJumpBoundary;
         plotPoints.push_back(pt);
@@ -2767,7 +2750,7 @@ void RunByRunManager::updatePlot(int detId)
         itemNom->setForeground(QBrush(QColor("#64b5f6")));
         m_tablePlotData->setItem(r, 2, itemNom);
 
-        if (res.status == RunCalibStatus::Success && !res.isFallbackFromPrevious) {
+        if (res.status == RunCalibStatus::Success) {
             double pass1Gain = pt.hasRawGain ? pt.rawGain : res.a1;
             m_tablePlotData->setItem(r, 3, new QTableWidgetItem(QString::number(pass1Gain, 'f', 6)));
 
@@ -2783,24 +2766,6 @@ void RunByRunManager::updatePlot(int detId)
             QTableWidgetItem *st = new QTableWidgetItem(isChunkedTraj ? QString("CHUNK #%1").arg(pt.chunkId >= 0 ? QString::number(pt.chunkId) : "-") : "OK");
             st->setForeground(QBrush(QColor("#4caf50")));
             st->setTextAlignment(Qt::AlignCenter);
-            m_tablePlotData->setItem(r, 8, st);
-        } else if (res.isFallbackFromPrevious) {
-            double pass1Gain = pt.hasRawGain ? pt.rawGain : res.a1;
-            m_tablePlotData->setItem(r, 3, new QTableWidgetItem(QString::number(pass1Gain, 'f', 6)));
-
-            double finalGainVal = (doSmooth && pt.hasSmoothedGain) ? pt.smoothedGain : res.a1;
-            QTableWidgetItem *itemSmooth = new QTableWidgetItem(QString::number(finalGainVal, 'f', 6));
-            itemSmooth->setTextAlignment(Qt::AlignCenter);
-            itemSmooth->setForeground(QBrush(QColor("#ffd54f")));
-            m_tablePlotData->setItem(r, 4, itemSmooth);
-
-            m_tablePlotData->setItem(r, 5, new QTableWidgetItem(QString::number(res.a0, 'f', 4)));
-            m_tablePlotData->setItem(r, 6, new QTableWidgetItem(QString::number(res.sRes, 'f', 4)));
-            m_tablePlotData->setItem(r, 7, new QTableWidgetItem(QString::number(res.chi2NDF, 'f', 2)));
-            QTableWidgetItem *st = new QTableWidgetItem(QString("FALLBACK (R%1)").arg(res.fallbackSourceRun));
-            st->setForeground(QBrush(QColor("#ffa726")));
-            st->setTextAlignment(Qt::AlignCenter);
-            st->setToolTip(res.failureReason);
             m_tablePlotData->setItem(r, 8, st);
         } else if (res.status == RunCalibStatus::BadChi2) {
             m_tablePlotData->setItem(r, 3, new QTableWidgetItem("-"));
@@ -3519,12 +3484,10 @@ void RunByRunManager::openInterventionDialog(int row, int col)
     QGroupBox *grpInfo = new QGroupBox(tr("Current Status && Metrics"), &dlg);
     QHBoxLayout *infoLayout = new QHBoxLayout(grpInfo);
     QLabel *lblCurStatus = new QLabel(&dlg);
-    QString statusColor = (curRes.status == RunCalibStatus::Success && !curRes.isFallbackFromPrevious) ? "#4caf50"
-                         : (curRes.isFallbackFromPrevious ? "#ff9800"
-                         : (curRes.status == RunCalibStatus::BadChi2 ? "#ffa726" : "#f44336"));
-    QString statusName = (curRes.status == RunCalibStatus::Success && !curRes.isFallbackFromPrevious) ? "GOOD"
-                        : (curRes.isFallbackFromPrevious ? QString("FALLBACK (Adopted R%1)").arg(curRes.fallbackSourceRun)
-                        : (curRes.status == RunCalibStatus::BadChi2 ? "INTERVENE (High \u03c7\u00b2)" : "FAILED (No Peak / Stats)"));
+    QString statusColor = (curRes.status == RunCalibStatus::Success) ? "#4caf50"
+                         : (curRes.status == RunCalibStatus::BadChi2 ? "#ffa726" : "#f44336");
+    QString statusName = (curRes.status == RunCalibStatus::Success) ? "GOOD"
+                        : (curRes.status == RunCalibStatus::BadChi2 ? "INTERVENE (High \u03c7\u00b2)" : "FAILED (No Peak / Stats)");
     lblCurStatus->setText(QString("<b>Current Status:</b> <span style='color:%1; font-weight:bold;'>%2</span> &nbsp;|&nbsp; "
                                   "<b>Nominal:</b> %3 keV/ch &nbsp;|&nbsp; "
                                   "<b>Gain (a1):</b> %4 &nbsp;|&nbsp; "
@@ -4564,7 +4527,6 @@ void RunByRunManager::openInterventionDialog(int row, int col)
 
         liveCalibResult.status = (liveCalibResult.chi2NDF <= maxChi2 && !std::isnan(liveCalibResult.chi2NDF))
                                  ? RunCalibStatus::Success : RunCalibStatus::BadChi2;
-        liveCalibResult.isFallbackFromPrevious = false;
         liveCalibResult.nominalGain = runNomGain;
         liveCalibResult.failureReason = (liveCalibResult.status == RunCalibStatus::BadChi2)
                                         ? QString("Reduced Chi2/ndf (%1) exceeds cutoff of %2").arg(liveCalibResult.chi2NDF, 0, 'f', 2).arg(maxChi2, 0, 'f', 1)
@@ -4690,7 +4652,6 @@ void RunByRunManager::openInterventionDialog(int row, int col)
 
         if (validCount >= 2 && liveCalibResult.a1 > 0.0) {
             liveCalibResult.status = RunCalibStatus::Success;
-            liveCalibResult.isFallbackFromPrevious = false;
             liveCalibResult.nominalGain = runNomGain;
             liveCalibResult.failureReason = "Force accepted by user";
 
@@ -4740,7 +4701,6 @@ void RunByRunManager::openInterventionDialog(int row, int col)
                 if (isChunkIntervention && targetTraj->runResults[applyR].chunkId != curRes.chunkId) continue;
                 targetTraj->runResults[applyR].nominalGain = runNomGain;
                 targetTraj->runResults[applyR].status = RunCalibStatus::Success;
-                targetTraj->runResults[applyR].isFallbackFromPrevious = false;
                 targetTraj->runResults[applyR].failureReason = "Force accepted by user";
 
                 QTableWidgetItem *item = m_gridMatrix->item(applyR, col);

@@ -37,8 +37,6 @@ struct DriftPlotPoint {
     double nominalGain{1.0};
     double chi2ndf{0.0};
     RunCalibStatus status{RunCalibStatus::Success};
-    bool isFallback{false};
-    int fallbackSourceRun{0};
     bool isValid{false};
 };
 

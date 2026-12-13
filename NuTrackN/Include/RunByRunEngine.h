@@ -65,8 +65,6 @@ struct RunCalibResult {
     int detectorId{0};
     RunCalibStatus status{RunCalibStatus::Success};
     QString failureReason;
-    bool isFallbackFromPrevious{false};
-    int fallbackSourceRun{0};
     double nominalGain{1.0};   // Expected nominal dispersion (keV/ch) for this run
 
     // Calibration coefficients: E = a0 + a1*ch (+ a2*ch^2)

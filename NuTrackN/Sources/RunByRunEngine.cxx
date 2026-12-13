@@ -1991,7 +1991,6 @@ DetectorTrajectory RunByRunEngine::processDetectorSingle(int detId, const PassCo
 
         if (calibSuccess) {
             res.status = RunCalibStatus::Success;
-            res.isFallbackFromPrevious = false;
             // Update moving anchor centroids and reference peak spectrum from the converged valid run
             for (size_t aIdx = 0; aIdx < res.fittedAnchors.size() && aIdx < traj.lastValidCentroids.size(); ++aIdx) {
                 if (res.fittedAnchors[aIdx].isValid && res.fittedAnchors[aIdx].centroidCh > 0.0) {
@@ -2003,7 +2002,6 @@ DetectorTrajectory RunByRunEngine::processDetectorSingle(int detId, const PassCo
             traj.successCount++;
             cnt.success++;
         } else {
-            res.isFallbackFromPrevious = false;
             traj.runResults.push_back(res);
             traj.failureCount++;
             cnt.failure++;
