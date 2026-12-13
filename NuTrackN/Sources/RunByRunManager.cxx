@@ -1914,14 +1914,15 @@ void RunByRunManager::onGrabParametersClicked()
     }
 
     std::vector<double> refSpectrum;
-    QString err;
+    QString err, readWarn;
     int channels = m_comboChannelLength ? m_comboChannelLength->currentData().toInt() : 65536;
 
-    if (!ReadSpectrumData(refPath.toStdString(), SpectrumFormat::LongInt32, channels, refDet, refSpectrum, &err) || refSpectrum.empty()) {
+    if (!ReadSpectrumData(refPath.toStdString(), SpectrumFormat::LongInt32, channels, refDet, refSpectrum, &err, &readWarn) || refSpectrum.empty()) {
         QMessageBox::critical(this, tr("Spectrum Read Failed"),
                               tr("Could not read spectrum from:\n%1\nError: %2").arg(refPath).arg(err.isEmpty() ? "Empty spectrum" : err));
         return;
     }
+    if (!readWarn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", readWarn);
 
     const double dispersion = (m_spinDispersion && m_spinDispersion->value() > 0.0) ? m_spinDispersion->value() : 1.0;
 
@@ -2864,14 +2865,15 @@ void RunByRunManager::inspectSpectrumOnCanvas(int row, int col)
 
     // 1. Read spectrum data for target run and detector
     std::vector<double> specData;
-    QString err;
+    QString err, readWarn;
     const int chLen = m_comboChannelLength->currentData().toInt();
-    if (!ReadSpectrumData(filePath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, specData, &err) || specData.empty()) {
+    if (!ReadSpectrumData(filePath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, specData, &err, &readWarn) || specData.empty()) {
         QMessageBox::warning(this, tr("Spectrum Read Error"),
                              tr("Could not read spectrum for detector %1 from:\n%2\n\n%3")
                                  .arg(detId).arg(filePath).arg(err));
         return;
     }
+    if (!readWarn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", readWarn);
 
     // 2. Load spectrum into active pad
     const QString specTitle = QString("%1#%2").arg(QFileInfo(filePath).fileName()).arg(detId);
@@ -3403,7 +3405,7 @@ void RunByRunManager::openInterventionDialog(int row, int col)
 
     const int chLen = m_comboChannelLength ? m_comboChannelLength->currentData().toInt() : 65536;
     std::vector<double> specData;
-    QString err;
+    QString err, readWarn;
 
     if (isChunkIntervention) {
         // Read and composite all runs belonging to this chunk
@@ -3419,7 +3421,8 @@ void RunByRunManager::openInterventionDialog(int row, int col)
             }
 
             std::vector<double> singleSpec;
-            if (ReadSpectrumData(rPath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, singleSpec, &err) && !singleSpec.empty()) {
+            if (ReadSpectrumData(rPath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, singleSpec, &err, &readWarn) && !singleSpec.empty()) {
+                if (!readWarn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", readWarn);
                 if (specData.empty()) {
                     specData = std::move(singleSpec);
                 } else {
@@ -3451,12 +3454,13 @@ void RunByRunManager::openInterventionDialog(int row, int col)
         // Automatically load single run spectrum and auto-zoom to peak area on main canvas
         inspectSpectrumOnCanvas(row, col);
 
-        if (!ReadSpectrumData(filePath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, specData, &err) || specData.empty()) {
+        if (!ReadSpectrumData(filePath.toStdString(), SpectrumFormat::LongInt32, chLen, detId, specData, &err, &readWarn) || specData.empty()) {
             QMessageBox::warning(this, tr("Spectrum Read Error"),
                                  tr("Could not read spectrum for detector %1 from:\n%2\n\n%3")
                                      .arg(detId).arg(filePath).arg(err));
             return;
         }
+        if (!readWarn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", readWarn);
     }
 
     const double dispersion = (curRes.nominalGain > 0.0) ? curRes.nominalGain : ((m_spinDispersion && m_spinDispersion->value() > 0.0) ? m_spinDispersion->value() : 1.0);

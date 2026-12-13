@@ -434,12 +434,13 @@ std::vector<double> MatrixReader::getRawGateSlice(int chMin, int chMax, int gate
                             }
                         }
                     } else {
-                        // Diagonal tile
+                        // Diagonal tile. The stored diagonal element counts twice in the symmetrised matrix:
+                        // GASPware's cmt__2scatch doubles it, so a one-channel cut adds up to the projection.
                         for (int i = 0; i < stepX; ++i) {
                             const int outIdx = baseOut + i;
                             const int tileIdx = (i <= goff) ? (i + goff * stepX) : (goff + i * stepX);
                             if (outIdx >= 0 && outIdx < m_resX && tileIdx >= 0 && tileIdx < tileSize) {
-                                slice[outIdx] += tileData[tileIdx];
+                                slice[outIdx] += (i == goff) ? 2.0 * tileData[tileIdx] : tileData[tileIdx];
                             }
                         }
                     }
@@ -619,43 +620,16 @@ std::vector<double> MatrixReader::computeBackgroundSlice(int chMin, int chMax, i
     }
 
     if (m_bgConfig.mode == MatrixBgMode::Normal) {
-        // Local background: trapezoid under peak between ch1 and ch2
-        double y1 = (ch1 < static_cast<int>(projG.size())) ? projG[ch1] : 0.0;
-        double y2 = (ch2 < static_cast<int>(projG.size())) ? projG[ch2] : 0.0;
-        double width = static_cast<double>(ch2 - ch1 + 1);
-        double pbacksLocal = 0.5 * (y1 + y2) * width;
-
-        double sbacktot = 0.0;
-        for (double v : projG) {
-            sbacktot += v;
-        }
-
-        double pfacs = (sbacktot > 0.0) ? (pbacksLocal / sbacktot) * m_bgConfig.correctionFactor : 0.0;
-        if (outPfacs) *outPfacs = pfacs;
-
-        for (int i = 0; i < resC && i < static_cast<int>(projC.size()); ++i) {
-            bg[i] = std::round(projC[i] * pfacs);
-        }
+        // Normal background comes from the background gates (getMultiGateSlice). With the peak gate alone there
+        // is nothing to subtract, as in Xtrackn (WESEGUI: backfac 1, empty background).
         return bg;
     }
 
     if (m_bgConfig.mode == MatrixBgMode::Auto) {
-        // SNIP continuum filter applied on raw slice
-        std::vector<double> raw = getRawGateSlice(chMin, chMax, gateAxis);
-        bg = raw;
-        int n = static_cast<int>(bg.size());
-        int m = 20; // smoothing iterations
-        for (int p = 1; p <= m; ++p) {
-            for (int i = p; i < n - p; ++i) {
-                double avg = 0.5 * (bg[i - p] + bg[i + p]);
-                if (avg < bg[i]) bg[i] = avg;
-            }
-        }
-        for (int i = 0; i < n; ++i) {
-            bg[i] = std::round(bg[i] * m_bgConfig.correctionFactor);
-        }
-        if (outPfacs) *outPfacs = 0.0;
-        return bg;
+        // Xtrackn automatic background of this one gate: what autoGateCut subtracts
+        std::vector<double> autoBg;
+        autoGateCut({MatrixGateRegion{ch1, ch2}}, gateAxis, &autoBg);
+        return autoBg;
     }
 
     return bg;
@@ -688,6 +662,17 @@ std::vector<double> MatrixReader::getMultiGateSlice(const std::vector<MatrixGate
     const int resC = (m_matmode == 1 || gateAxis == 1) ? m_resX : m_resY;
     if (outBgSlice) outBgSlice->assign(resC, 0.0);
 
+    // Auto: Xtrackn's automatic background on the sum of all gates (any number of gates)
+    if (applyBackground && m_bgConfig.enabled && m_bgConfig.mode == MatrixBgMode::Auto) {
+        std::vector<double> autoBg;
+        std::vector<double> net = autoGateCut(gates, gateAxis, &autoBg);
+        double bgSum = 0.0;
+        for (double v : autoBg) bgSum += v;
+        if (outBgCounts) *outBgCounts = bgSum;
+        if (outBgSlice) *outBgSlice = autoBg;
+        return net;
+    }
+
     // Single gate fallback
     if (gates.size() == 1) {
         if (outBackfac) *outBackfac = 1.0;
@@ -712,9 +697,14 @@ std::vector<double> MatrixReader::getMultiGateSlice(const std::vector<MatrixGate
         peakGateIndex = 0;
     }
 
-    // Background disabled: return raw slice of the peak gate
+    // Background disabled: the sum of all gates (Xtrackn WESEGUI without background subtraction)
     if (!applyBackground || !m_bgConfig.enabled || m_bgConfig.mode == MatrixBgMode::None) {
-        return getRawGateSlice(gates[peakGateIndex].minCh, gates[peakGateIndex].maxCh, gateAxis);
+        std::vector<double> sum(resC, 0.0);
+        for (const auto &g : gates) {
+            std::vector<double> s = getRawGateSlice(std::min(g.minCh, g.maxCh), std::max(g.minCh, g.maxCh), gateAxis);
+            for (int ch = 0; ch < resC && ch < static_cast<int>(s.size()); ++ch) sum[ch] += s[ch];
+        }
+        return sum;
     }
 
     // 1. Normal Mode: true multi-gate subtraction (GASPware trackn.F:6476)
@@ -754,7 +744,8 @@ std::vector<double> MatrixReader::getMultiGateSlice(const std::vector<MatrixGate
         if (outBgSlice) outBgSlice->resize(resC);
 
         for (int ch = 0; ch < resC && ch < static_cast<int>(netSlice.size()); ++ch) {
-            double sub = std::round(bgSliceTotal[ch] * backfac);
+            // rounded to the nearest half count, as Xtrackn: int(2*back*backfac + 0.5) / 2
+            double sub = std::floor(2.0 * bgSliceTotal[ch] * backfac + 0.5) / 2.0;
             bgCounts += sub;
             if (outBgSlice) (*outBgSlice)[ch] = sub;
             netSlice[ch] -= sub;
@@ -808,51 +799,286 @@ std::vector<double> MatrixReader::getMultiGateSlice(const std::vector<MatrixGate
         return sumSlice;
     }
 
-    // 3. Auto Mode: SNIP filter on peak slice
-    if (m_bgConfig.mode == MatrixBgMode::Auto) {
-        int pMin = std::min(gates[peakGateIndex].minCh, gates[peakGateIndex].maxCh);
-        int pMax = std::max(gates[peakGateIndex].minCh, gates[peakGateIndex].maxCh);
-        std::vector<double> raw = getRawGateSlice(pMin, pMax, gateAxis);
-        std::vector<double> bg = raw;
-        int n = static_cast<int>(bg.size());
-        int m = 20;
-        for (int p = 1; p <= m; ++p) {
-            for (int i = p; i < n - p; ++i) {
-                double avg = 0.5 * (bg[i - p] + bg[i + p]);
-                if (avg < bg[i]) bg[i] = avg;
-            }
-        }
-        double bgCounts = 0.0;
-        if (outBgSlice) outBgSlice->resize(resC);
-        for (int i = 0; i < n && i < static_cast<int>(raw.size()); ++i) {
-            double sub = std::round(bg[i] * m_bgConfig.correctionFactor);
-            bgCounts += sub;
-            if (outBgSlice) (*outBgSlice)[i] = sub;
-            raw[i] -= sub;
-        }
-        if (outBgCounts) *outBgCounts = bgCounts;
-        return raw;
-    }
-
     return {};
 }
 
-std::vector<double> MatrixReader::computeSnipBackground(const std::vector<double> &spectrum,
-                                                        int iterations,
-                                                        double factor) const
+//==============================================================================
+// Auto background: port of Xtrackn's automatic background (N. Marginean's autobg in trackn.F / tracknbgmin.c)
+//==============================================================================
+
+// Verbatim port of autobgmin_ (Legacy/src/xtrack/tracknbgmin.c). Only the C-to-C++ casts and the free() calls
+// differ; the arithmetic (100x counts in long long, window grows by fstep per channel in 1/8192 steps, the
+// operator precedence of "*m+ifstep*(i-loop_b)>>13") is kept exactly so the result matches Xtrackn bit for bit.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wparentheses"   // Xtrackn's "*m+ifstep*(...)>>13" kept as is
+void MatrixReader::xtracknAutoBgMin(const float *sp0, float *sb0, int n_, int istart_, int m_, int itmax_, float fstep_)
 {
-    if (spectrum.empty()) return {};
-    std::vector<double> bg = spectrum;
-    int n = static_cast<int>(bg.size());
-    int m = (iterations > 0) ? iterations : 20;
-    for (int p = 1; p <= m; ++p) {
-        for (int i = p; i < n - p; ++i) {
-            double avg = 0.5 * (bg[i - p] + bg[i + p]);
-            if (avg < bg[i]) bg[i] = avg;
+	const int *n = &n_, *istart = &istart_, *m = &m_, *itmax = &itmax_;
+	const float *fstep = &fstep_;
+	int lbuf,nch;
+	long long  rr,rmin_sym,rmin_sym_r, *p,*p_r, r,r_r,rmin_sym_e2,rmin_sym_e2_r;
+	int ii, i, j, win, win_r, ifstep, *dwin, iter ;
+	long long *sp, *sb, *buf, *buf_r, *base;
+	int loop_b,loop_e;
+
+	loop_b=(*istart+*m-1)*(1.+*fstep)+1;
+	loop_e=(*n)*(*fstep+1.)+*m;
+	lbuf=(*n)*((*fstep)*3.+1.)+3*(*m)+1;
+	ifstep=8192.000*(*fstep);
+
+	base=(long long *)calloc( 4*(lbuf+5) , sizeof(long long));
+	dwin=(int *)calloc( (lbuf+5) , sizeof(int));
+	if(base == NULL || dwin == NULL){
+	  free(base); free(dwin);
+	  for (int k = 0; k < *n; ++k) sb0[k] = 0.0f;
+	  return;
+	}
+
+	sp=base;
+	sb=base+lbuf+5;
+	buf=sb+lbuf+5;
+	buf_r=buf+lbuf+5;
+	i=-1;
+	nch=*n-1;
+	while(++i<=nch)*(sp+i)=*(sp0+i)*100.0000000;
+	j=0;
+	for(i=nch;i<=lbuf;i++){
+	  j++;
+	  *(sp+j+nch)=*(sp-j+nch);
+	  }
+	i=-1;
+	while(++i<=lbuf){*(buf_r+i)=*(buf+i)=*(sp+i); *(dwin+i)=0;}
+
+	  for(iter=1;iter<=*itmax;iter++){
+	     j=loop_e+1;
+	     for(i=loop_b;i<=loop_e;i++){
+		j--;
+		win=(i > *n)?(*m+ifstep*( ((*n)<<1) -i-loop_b )>>13 ):(*(dwin+i)?*(dwin+i):*m+ifstep*(i-loop_b)>>13);
+		win_r=(j > *n)?(*m+ifstep*( ((*n)<<1) -j-loop_b)>>13 ):(*(dwin+j)?*(dwin+j):*m+ifstep*(j-loop_b)>>13);
+		p=buf+i;
+		p_r=buf_r+j;
+		rmin_sym= *(p-1)+*(p+1);
+		rmin_sym_r= *(p_r-1)+*(p_r+1);
+		*(dwin+i)=*(dwin+j)=1;
+		r = ( win < win_r )?win:win_r;
+		for(ii=2;ii<=r;ii++){
+		   rr = *(p-ii)+*(p+ii);
+		   if( rmin_sym >= rr ){
+		    rmin_sym = rr;
+		    *(dwin+i)=ii;
+		    }
+		   rr = *(p_r-ii)+*(p_r+ii);
+		   if( rmin_sym_r >= rr  ){
+		    rmin_sym_r = rr;
+		    *(dwin+j)=ii;
+		    }
+		   }
+		if(win > r){
+		 for(ii=r+1; ii<=win; ii++){
+		   rr = *(p-ii)+*(p+ii);
+		   if( rmin_sym >= rr ){
+		    rmin_sym = rr;
+		    *(dwin+i)=ii;
+		    }
+		   }
+		  }
+		else {
+		 for(ii=r+1; ii<=win_r; ii++){
+		   rr = *(p_r-ii)+*(p_r+ii);
+		   if( rmin_sym_r >= rr  ){
+		    rmin_sym_r = rr;
+		    *(dwin+j)=ii;
+		    }
+		   }
+		  }
+
+		 rmin_sym>>=1;
+		 rmin_sym_r>>=1;
+		 rmin_sym_e2=(*(sp+i)+*(sb+i)+rmin_sym)>>2;
+		 rmin_sym_e2_r=(*(sp+j)+*(sb+j)+rmin_sym_r)>>2;
+		 r=*p-rmin_sym;
+		 r_r=*p_r-rmin_sym_r;
+		 if(r > 0){
+		   *p=rmin_sym; }
+		 else{
+		   if((r*r) < rmin_sym_e2)*p=rmin_sym;
+		 }
+		 if(r_r > 0){
+		   *p_r=rmin_sym_r; }
+		 else{
+		   if((r_r*r_r) < rmin_sym_e2_r)*p_r=rmin_sym_r;
+		 }
+	      }
+
+	   for(i=loop_b;i<=lbuf;i++){
+	      *(sb+i)+=(*(buf+i)+*(buf_r+i))>>1;
+	      *(buf_r+i)=*(buf+i)= (*(sp+i)>*(sb+i))?(*(sp+i)-*(sb+i)):0;
+	      }
+	  }
+	  ii=-1;
+	  while(++ii<=loop_b)*(sb+ii)=*(sp+ii);
+/* Kill spikes */
+  i=-1;
+  while(++i<=lbuf)*(buf_r+i)=*(buf+i)=*(sb+i);
+	     j=loop_e+1;
+	     for(i=loop_b;i<=loop_e;i++){
+		j--;
+		win=(i > *n)?*m+ifstep*( ((*n)<<1) -i-loop_b)>>13:*m+ifstep*(i-loop_b)>>13;
+		win_r=(j > *n)?*m+ifstep*( ((*n)<<1) -j-loop_b)>>13:*m+ifstep*(j-loop_b)>>13;
+		p=buf+i;
+		p_r=buf_r+j;
+		rmin_sym= *(p-1)+*(p+1);
+		rmin_sym_r= *(p_r-1)+*(p_r+1);
+		*(dwin+i)=*(dwin+j)=1;
+		r = ( win < win_r )?win:win_r;
+		for(ii=2;ii<=r;ii++){
+		   rr = *(p-ii)+*(p+ii);
+		   if( rmin_sym >= rr ){
+		    rmin_sym = rr ;
+		    }
+		   rr = *(p_r-ii)+*(p_r+ii);
+		   if( rmin_sym_r >= rr ){
+		    rmin_sym_r = rr;
+		    }
+		   }
+		if(win > r){
+		 for(ii=r+1; ii<=win; ii++){
+		   rr = *(p-ii)+*(p+ii);
+		   if( rmin_sym >= rr ){
+		    rmin_sym = rr;
+		    }
+		   }
+		  }
+		else {
+		 for(ii=r+1; ii<=win_r; ii++){
+		   if( rmin_sym_r >= *(p_r-ii)+*(p_r+ii) ){
+		    rmin_sym_r = *(p_r-ii)+*(p_r+ii);
+		    }
+		   }
+		  }
+		 rmin_sym >>=1;
+		 rmin_sym_r >>=1;
+
+		 if(*p > rmin_sym)*p=rmin_sym;
+		 if(*p_r > rmin_sym_r)*p_r=rmin_sym_r;
+                }
+ i=-1;
+ while(++i<=nch){ *(sb0+i)=(*(buf+i)+*(buf_r+i))>>1; *(sb0+i)/=100.000000; }
+ free(base);
+ free(dwin);
+}
+
+#pragma GCC diagnostic pop
+
+// Xtrackn QDEFINE (Auto background chosen): autobg.p = projections as REAL, autobg.bp = autobgmin of each projection
+// (a symmetrised matrix: of projection 1, used for both axes)
+void MatrixReader::updateAutoProjectionBackgrounds() const
+{
+    const MatrixBackgroundConfig &c = m_bgConfig;
+    if (m_autoBpWindow == c.autoWindow && m_autoBpIterations == c.autoIterations && m_autoBpSlope == c.autoSlope &&
+        m_autoBp[0].size() == m_projectionX.size() && m_autoBp[1].size() == m_projectionY.size()) {
+        return;
+    }
+    for (int ax = 0; ax < 2; ++ax) {
+        const std::vector<double> &proj = (ax == 0 || m_matmode == 1) ? m_projectionX : m_projectionY;
+        const int n = static_cast<int>(proj.size());
+        std::vector<float> sp(proj.begin(), proj.end());
+        m_autoBp[ax].assign(static_cast<size_t>(n), 0.0f);
+        if (n > 0) xtracknAutoBgMin(sp.data(), m_autoBp[ax].data(), n, 1, c.autoWindow, c.autoIterations, c.autoSlope);
+    }
+    m_autoBpWindow = c.autoWindow;
+    m_autoBpIterations = c.autoIterations;
+    m_autoBpSlope = c.autoSlope;
+}
+
+std::vector<double> MatrixReader::getAutoProjectionBackground(int axis) const
+{
+    if (!m_isOpen) return {};
+    updateAutoProjectionBackgrounds();
+    const std::vector<float> &bp = m_autoBp[axis == 2 ? 1 : 0];
+    return std::vector<double>(bp.begin(), bp.end());
+}
+
+// Xtrackn WESEGUI, 2D matrix, background subtraction with autobg.yes (trackn.F, the "(.not.backsub) .or. autobg.yes"
+// branch), spec_divfac = 1. REAL variables are float and REAL*8 ones double, in Xtrackn's evaluation order.
+std::vector<double> MatrixReader::autoGateCut(const std::vector<MatrixGateRegion> &gates, int gateAxis,
+                                              std::vector<double> *outBg) const
+{
+    updateAutoProjectionBackgrounds();
+    // gate on axis 2 (Xtrackn not transposed, gside = 2, cside = 1) <-> gateAxis 1
+    const int gside = (gateAxis == 1) ? 1 : 0;   // 0-based
+    const int cside = 1 - gside;
+    const std::vector<double> &projC = (m_matmode == 1 || cside == 0) ? m_projectionX : m_projectionY;
+    const std::vector<float> &bpG = m_autoBp[gside];
+    const std::vector<float> &bpC = m_autoBp[cside];
+    const int cres = static_cast<int>(projC.size());
+
+    std::vector<float> cut(static_cast<size_t>(cres), 0.0f), e2cut(static_cast<size_t>(cres), 0.0f);
+    std::vector<double> rawSum(static_cast<size_t>(cres), 0.0);
+    double gbc = 0.0;
+    for (const auto &g : gates) {
+        const int g1 = std::min(g.minCh, g.maxCh), g2 = std::max(g.minCh, g.maxCh);
+        std::vector<double> s = getRawGateSlice(g1, g2, gateAxis);
+        for (int ii = 0; ii < cres && ii < static_cast<int>(s.size()); ++ii) {
+            cut[ii] = cut[ii] + static_cast<float>(s[ii]);
+            e2cut[ii] = e2cut[ii] + std::fabs(static_cast<float>(s[ii]));
+            rawSum[ii] += s[ii];
+        }
+        for (int ii = std::max(0, g1); ii <= g2 && ii < static_cast<int>(bpG.size()); ++ii) gbc += bpG[ii];
+    }
+
+    // autobg.tot: sum of projection 1 (REAL*8 of REALs)
+    double tot = 0.0;
+    for (double v : m_projectionX) tot += static_cast<float>(v);
+
+    std::vector<float> sp(cut), bg(static_cast<size_t>(cres), 0.0f);
+    double gsc = 0.0;
+    for (int ii = 0; ii < cres; ++ii) gsc += cut[ii];
+    if (cres > 0) xtracknAutoBgMin(sp.data(), bg.data(), cres, 1, m_bgConfig.autoWindow, m_bgConfig.autoIterations,
+                                   m_bgConfig.autoSlope);
+    gsc = gsc / tot;
+    gbc = gbc / tot;
+    const float divfac = 1.0f;
+    for (int ii = 0; ii < cres; ++ii) {
+        double rr = std::sqrt(4.0f * bg[ii] * divfac + 1.96f) + 1.4f;
+        rr = 1 - static_cast<double>(4.0f * bg[ii]) / rr / rr * divfac;
+        bg[ii] = static_cast<float>(bg[ii] + gsc * rr * bpC[ii]);
+    }
+    std::vector<char> mark(static_cast<size_t>(cres), 0);
+    auto significant = [](float c, float e2) { return c + std::sqrt(e2) * (1.00f + 2.00f / (0.10f + e2)); };
+    for (int ii = 0; ii < cres; ++ii) {
+        const float pC = static_cast<float>(projC[ii]);
+        bg[ii] = static_cast<float>(bg[ii] + static_cast<double>(pC - bpC[ii]) * gbc);
+        e2cut[ii] = e2cut[ii] + std::fabs(bg[ii]);
+        cut[ii] = cut[ii] - bg[ii];
+        sp[ii] = 0.0f;
+        mark[ii] = 0;
+        if (significant(cut[ii], e2cut[ii]) <= 0.0f) {
+            if (ii > 0 && !mark[ii - 1]) sp[ii - 1] = cut[ii - 1] + std::sqrt(e2cut[ii - 1]);
+            sp[ii] = -cut[ii];
+            mark[ii] = 1;
+        } else if (ii > 0 && mark[ii - 1]) {
+            sp[ii] = cut[ii] + std::sqrt(e2cut[ii]);
         }
     }
-    for (int i = 0; i < n; ++i) {
-        bg[i] = std::round(bg[i] * factor);
+    for (int ii = 1; ii <= cres - 2; ++ii) {
+        bg[ii] = (sp[ii - 1] / 2.000f + sp[ii] + sp[ii + 1] / 2.000f) / 2.000f;
+        if (bg[ii] > sp[ii]) bg[ii] = bg[ii] * 0.25f + sp[ii] * 0.75f;
+        if (bg[ii] <= 0.000f) bg[ii] = 0.000f;
+        if (mark[ii]) {
+            cut[ii] = cut[ii] + bg[ii];
+            e2cut[ii] = e2cut[ii] + bg[ii];
+            if (significant(cut[ii], e2cut[ii]) < 0.00000f) {
+                cut[ii] = cut[ii] + std::sqrt(e2cut[ii]) / 2.000f;
+                e2cut[ii] = e2cut[ii] * 1.50000f;
+            }
+        }
     }
-    return bg;
+
+    std::vector<double> out(cut.begin(), cut.end());
+    if (outBg) {
+        outBg->assign(static_cast<size_t>(cres), 0.0);
+        for (int ii = 0; ii < cres; ++ii) (*outBg)[ii] = rawSum[ii] - out[ii];
+    }
+    return out;
 }

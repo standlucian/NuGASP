@@ -10,13 +10,17 @@ enum class MatrixBgMode {
     None = 0,
     Common = 1,   // GASPware Common/Projection: fraction of gate counts * corrFactor
     Normal = 2,   // Local background estimation across gate
-    Auto = 3      // Automated SNIP continuum subtraction
+    Auto = 3      // Xtrackn's automatic background (autobgmin filter + projection terms), see getMultiGateSlice
 };
 
 struct MatrixBackgroundConfig {
     bool enabled{true};
     MatrixBgMode mode{MatrixBgMode::Normal};
-    double correctionFactor{1.0};
+    double correctionFactor{1.0};   // Common mode only
+    // Auto mode (Xtrackn autobg: smoothing window, slope of the window per channel, iterations; Xtrackn defaults)
+    int autoWindow{2};
+    float autoSlope{0.1f};
+    int autoIterations{2};
 };
 
 struct MatrixGateRegion {
@@ -111,10 +115,14 @@ public:
 
     /**
      * @brief Slices a 1D coincidence spectrum from multiple gate regions (e.g. 1 peak gate + 2 background gates).
+     *        Background off: the sum of all gates (as Xtrackn).
      *        For MatrixBgMode::Normal, subtracts the normalized background gates slices from the peak gate slice
-     *        following GASPware trackn.F:6476.
+     *        following GASPware trackn.F:6476 (rounded to half counts; nothing to subtract with one gate).
      *        For MatrixBgMode::Common, sums all gates and subtracts scaled projection background.
-     *        For MatrixBgMode::Auto, sums gates and applies SNIP continuum filter.
+     *        For MatrixBgMode::Auto, Xtrackn's automatic background (WESEGUI, 2D): the sum of all gates minus its own
+     *        autobgmin continuum, minus the coincidences of the background under the gates estimated from the
+     *        projections, with Xtrackn's repair of significantly negative channels. Computed in single precision,
+     *        like Xtrackn.
      */
     std::vector<double> getMultiGateSlice(const std::vector<MatrixGateRegion> &gates,
                                           int peakGateIndex = 0,
@@ -125,11 +133,17 @@ public:
                                           std::vector<double> *outBgSlice = nullptr) const;
 
     /**
-     * @brief Computes automated SNIP background filter for a 1D spectrum or projection.
+     * @brief Auto-mode background of a projection (Xtrackn autobg.bp: autobgmin of the projection), with the current
+     *        Auto settings. axis 1 = X, 2 = Y (a symmetric matrix uses projection X for both, as Xtrackn).
      */
-    std::vector<double> computeSnipBackground(const std::vector<double> &spectrum,
-                                              int iterations = 20,
-                                              double factor = 1.0) const;
+    std::vector<double> getAutoProjectionBackground(int axis) const;
+
+    /**
+     * @brief Port of Xtrackn's autobgmin (xtrack/tracknbgmin.c): iterative symmetric-minimum continuum filter on
+     *        sp0[0..n-1] into sb0, window m + slope*(channel), itmax iterations, then spike removal.
+     *        Kept verbatim (integer arithmetic on 100x counts) so results match Xtrackn exactly.
+     */
+    static void xtracknAutoBgMin(const float *sp0, float *sb0, int n, int istart, int m, int itmax, float fstep);
 
 private:
     bool readDescriptorTable(FILE *f, QString *errorMessage = nullptr);
@@ -171,6 +185,15 @@ private:
     std::vector<double> m_projectionY;
 
     MatrixBackgroundConfig m_bgConfig;
+
+    // Auto mode: projection backgrounds (Xtrackn autobg.bp), recomputed when the Auto settings change
+    void updateAutoProjectionBackgrounds() const;
+    std::vector<double> autoGateCut(const std::vector<MatrixGateRegion> &gates, int gateAxis,
+                                    std::vector<double> *outBg) const;
+    mutable std::vector<float> m_autoBp[2];
+    mutable int m_autoBpWindow{-1};
+    mutable int m_autoBpIterations{-1};
+    mutable float m_autoBpSlope{-1.0f};
 };
 
 #endif // MATRIXREADER_H

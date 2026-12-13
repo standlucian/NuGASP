@@ -14,11 +14,12 @@ class QPushButton;
 
 enum class SpectrumFormat {
     Auto = 0,
-    LongInt32,   // 32-bit integer (uint32_t, 4 bytes/channel)
-    ShortInt16,  // 16-bit integer (uint16_t, 2 bytes/channel)
+    LongInt32,   // 32-bit signed integer (int32_t, 4 bytes/channel; GASPware L)
+    ShortInt16,  // 16-bit unsigned integer (uint16_t, 2 bytes/channel; GASPware U)
     Ascii,       // Plain text whitespace/column delimited counts
     Float32,     // 32-bit IEEE 754 float (4 bytes/channel)
-    Double64     // 64-bit IEEE 754 double (8 bytes/channel)
+    Double64,    // 64-bit IEEE 754 double (8 bytes/channel)
+    SignedShortInt16 // 16-bit signed integer (int16_t, 2 bytes/channel; GASPware I). Last: values are stored as ints
 };
 
 QString spectrumFormatToString(SpectrumFormat format);
@@ -40,9 +41,12 @@ struct SpectrumDetectionResult {
 // Analyzes the file size, byte patterns, and content structure to auto-detect format and length
 SpectrumDetectionResult AutoDetectSpectrumFile(const std::string &filename);
 
-// Reads spectrum data according to the selected format, channel count, and spectrum index
+// Reads spectrum data according to the selected format, channel count, and spectrum index.
+// A binary spectrum cut short by the end of the file is read as far as it goes and zero-padded; *warningMsg
+// then says so (Xtrackn refuses such a spectrum), otherwise it is cleared.
 bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int requestedChannels,
-                      int spectrumIndex, std::vector<double> &outData, QString *errorMsg = nullptr);
+                      int spectrumIndex, std::vector<double> &outData, QString *errorMsg = nullptr,
+                      QString *warningMsg = nullptr);
 
 // Convenience overload for backwards compatibility defaulting to spectrumIndex 0
 inline bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int requestedChannels,

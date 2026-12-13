@@ -78,12 +78,13 @@ bool loadEfficiencySpectrum(const QString &path, std::vector<double> &outData, Q
         return false;
     }
     const SpectrumDetectionResult det = AutoDetectSpectrumFile(path.toStdString());
-    QString err;
-    if (!ReadSpectrumData(path.toStdString(), det.guessedFormat, det.guessedLength, 0, outData, &err) || outData.empty()) {
+    QString err, warn;
+    if (!ReadSpectrumData(path.toStdString(), det.guessedFormat, det.guessedLength, 0, outData, &err, &warn) || outData.empty()) {
         outError = err.isEmpty() ? QString("Could not read %1").arg(path) : err;
         outData.clear();
         return false;
     }
+    if (!warn.isEmpty()) CommandPrompt::logWarning("Efficiency", warn);
     bool anyPositive = false;
     for (size_t k = 0; k < outData.size(); ++k) {
         if (outData[k] < 0.0 || !std::isfinite(outData[k])) {

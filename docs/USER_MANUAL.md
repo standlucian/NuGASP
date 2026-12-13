@@ -1,6 +1,6 @@
 # NuTrackN (NuGASP) Official User Manual
 
-**Version 2.1.9** — *Nuclear Gamma-Ray & Particle Spectroscopy Analysis Environment*  
+**Version 2.1.10** — *Nuclear Gamma-Ray & Particle Spectroscopy Analysis Environment*  
 **Architecture**: Modern C++17 / Qt5 Core + CERN ROOT Scientific Graphics Engine  
 **Quick Help Shortcut**: Press **`H`** or **`?`** (or **`F1`**) on the spectrum canvas at any time.
 
@@ -254,14 +254,14 @@ Under this "copyleft" license, you are free to inspect, run, modify, and redistr
 If you use NuTrackN for spectral analysis, coincidence matrix slicing, or gain alignment in scientific publications, master's theses, or doctoral dissertations, please cite the software as:
 
 > **Text Citation:**  
-> L. Stan, *NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment*, Version 2.1.9, Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).
+> L. Stan, *NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment*, Version 2.1.10, Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH / NIPNE), GitHub repository: https://github.com/standlucian/NuGASP (2026).
 
 ```bibtex
 @misc{stan_nutrackn_2026,
   author       = {Stan, Lucian},
   title        = {{NuTrackN: Modern Nuclear Gamma-Ray and Particle Spectroscopy Analysis Environment}},
   year         = {2026},
-  version      = {2.1.9},
+  version      = {2.1.10},
   institution  = {Horia Hulubei National Institute for R&D in Physics and Nuclear Engineering (IFIN-HH)},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/standlucian/NuGASP}}
@@ -576,8 +576,8 @@ NuTrackN operates strictly and natively on the fundamental data structures of nu
     - Handled directly by NuTrackN's integrated C matrix compression library (`complib`).
     - Registered as NuTrackN's official OS desktop file association (`application/x-cmat`). Double-clicking a `.cmat` file in your desktop file manager opens it directly in NuTrackN.
 2. **1D Binary Spectra (Raw Streams / Unheadered)**:
-    - **32-bit Integer (`LongInt32` / `long`)**: Standard 4 bytes per channel (`uint32_t` / `int32_t`). The native standard for NuTrackN/XTrackN (typically 4096, 8192, 10240, 16384, 32768, or 65536 channels).
-    - **16-bit Integer (`ShortInt16` / `short`)**: Compact 2 bytes per channel (`uint16_t` / `int16_t`).
+    - **32-bit Integer (`LongInt32` / `long`, GASPware `L`)**: Standard 4 bytes per channel, signed (`int32_t`), so background-subtracted spectra keep their negative channels. The native standard for NuTrackN/XTrackN (typically 4096, 8192, 10240, 16384, 32768, or 65536 channels).
+    - **16-bit Integer, unsigned (GASPware `U`) or signed (GASPware `I`)**: Compact 2 bytes per channel (`uint16_t` / `int16_t`).
     - **32-bit Float (`Float32` / `float`)**: Single-precision IEEE 754 floating point (4 bytes per channel), common for efficiency-corrected or background-subtracted spectra.
     - **64-bit Float (`Double64` / `double`)**: Double-precision IEEE 754 floating point (8 bytes per channel), used for high-precision analytical calculations.
 3. **1D ASCII Spectra (`.txt`, `.dat`, `.asc`, etc.)**:
@@ -587,6 +587,7 @@ NuTrackN operates strictly and natively on the fundamental data structures of nu
 4. **Single vs. Chained (Multi-Spectrum) Files**:
     - Both binary and ASCII files can contain either a **single spectrum** or **multiple chained/concatenated spectra** (e.g. multi-detector arrays where detector spectra 0, 1, 2, ... are sequentially stored in one file).
     - **Automatic Heuristic Detection & User Verification**: Upon selecting a file, NuTrackN inspects the total byte size, printable ASCII ratio, and standard channel multiples (1k, 2k, 4k, 8k, 10k, 16k, 32k, 64k) to make an educated guess of the format, channel length, and number of chained spectra. Because raw stream files lack embedded format headers, **heuristic detection can occasionally guess incorrectly** (e.g. distinguishing 32-bit floats from 32-bit integers, or unusual detector segment counts). Users should **always double-check the suggested settings against the interactive spectrum preview curve** displayed in the import dialog before accepting.
+    - **Incomplete spectra**: If a binary file ends partway through the selected spectrum (for example the last run of an interrupted acquisition), NuTrackN reads the channels that are present and sets the rest to 0. It says so in a warning on screen and in the log. Legacy Xtrackn refuses such a spectrum.
     - **Index Stepping & Navigation**: When a chained file is opened, you can select the active spectrum index directly in the import dialog, cycle through detectors using the **`1`** (next detector) and **`2`** (previous detector) numeric macro hotkeys, or use the **`# +`** / **`# -`** toolbar buttons.
     - **Multi-Spectrum Export (`SpectrumExportDialog`)**: When exporting, you can choose to overwrite the file, append a new spectrum to the end of an existing file, or replace a spectrum at a specific target index.
 
@@ -606,7 +607,7 @@ NuTrackN incorporates an embedded, high-performance spectroscopy file browser (`
 - **Spectrum Import Dialog (`SpectrumImportDialog`)**:
     - When opening a 1D spectrum, NuTrackN inspects the file and opens the interactive import configuration dialog:
         - **Auto-Detection Banner**: Instantly displays the detected format, channel size, and total chained spectra with a confidence report.
-        - **Data Format Selection**: Choose or override format between 32-bit Integer (`uint32_t`), 16-bit Integer (`uint16_t`), ASCII text, 32-bit Float, or 64-bit Double.
+        - **Data Format Selection**: Choose or override format between 32-bit Integer (signed, GASPware `L`), 16-bit Integer (unsigned `U` or signed `I`), ASCII text, 32-bit Float, or 64-bit Double.
         - **Channel Length Selection**: Select standard nuclear spectroscopy presets (`1k`, `2k`, `4k`, `8k`, `10k`, `16k`, `32k`, `64k`) or **`Custom...`** to enter any channel count.
         - **Spectrum Index**: For multi-spectrum files, jump directly to any detector/run index using the **`Spectrum Index`** spinbox selector.
         - **Live Data Preview**: Displays a real-time graphical preview of the parsed spectrum curves before clicking **`Load Spectrum`**.
@@ -667,7 +668,7 @@ NuTrackN natively opens GASPware compressed 2D $\gamma$-$\gamma$ coincidence mat
 Press **`OS`** (`O` then `S`) or click the **`Write`** toolbar button to open `SpectrumExportDialog` and export the active spectrum on the selected pad. *(Note: Pressing **`W`** directly on the canvas places a coincidence Gate Marker).*
 
 - **Destination Switching (`Remote` vs. `Local`)**: The top **Destination** bar clearly shows whether you are exporting to **`💻 Local Filesystem`** or **`🌐 Remote: user@host`** and lets you switch modes or open **`SSH Parameters...`** at any time. NuTrackN auto-generates a default filename (`<name>_out`, or `spectrum_out`), and **`Browse...`** opens `NuFileDialog` in the active Local/Remote mode with **`All Files (*.*)`** so you are not restricted to `.spe` or `.dat` extensions.
-- **Formats & Channel Length**: Choose between **Long (`32-bit Integer`, GASPware `L`)**, **Float (`32-bit Float`, GASPware `R`)**, **Double (`64-bit Float`, GASPware `D`)**, **ASCII Fortran (`10I9`, GASPware `A`)**, or **Short (`16-bit Integer`)**, with standard channel presets (`1k`–`64k`) or any custom channel count (`1`–`1,048,576`). A compact status line reports the estimated file size, truncation/zero-padding, negative-count clamping warnings (when exporting negative counts to unsigned integer formats), and binary alignment warnings.
+- **Formats & Channel Length**: Choose between **Long (`32-bit Integer`, GASPware `L`)**, **Float (`32-bit Float`, GASPware `R`)**, **Double (`64-bit Float`, GASPware `D`)**, **ASCII Fortran (`10I9`, GASPware `A`)**, **Short (`16-bit unsigned Integer`, GASPware `U`)** or **Short (`16-bit signed Integer`, GASPware `I`)**, with standard channel presets (`1k`–`64k`) or any custom channel count (`1`–`1,048,576`). A compact status line reports the estimated file size, truncation/zero-padding, negative-count clamping warnings (when exporting negative counts to the unsigned 16-bit format; Long and signed Short keep them, rounded to the nearest count), and binary alignment warnings.
 - **Multi-Spectrum Write Modes**:
     - **New / Overwrite File**: Writes a single-spectrum file (prompting for confirmation if the local or remote file already exists).
     - **Append to File as New Spectrum**: Appends the spectrum to the end of an existing chained multi-spectrum binary or ASCII file.
@@ -1382,7 +1383,10 @@ To isolate gamma cascades feeding or depopulating a specific nuclear level:
    $$S_{net}(E_2) = S_{gate}(E_2) - \frac{A_{gate}}{A_{bg}} \cdot S_{bg}(E_2)$$
    completely eliminating random Compton coincidences and cleanly revealing the true coincident cascade.
 
-*(TODO — Chapter 9: Document the three coincidence background subtraction modes (**Normal / Local**, **Auto / SNIP**, and **Common / Projection**) and **Correction Factor** in detail when revising Chapter 9.)*
+*(TODO — Chapter 9: Document the three coincidence background subtraction modes (**Normal**, **Auto**, and **Common / Projection**), the **Correction Factor** (Common) and the Auto settings in detail when revising Chapter 9.)*
+
+> [!WARNING]
+> **Auto background: needs to be checked and improved.** The **Auto** mode is a faithful port of legacy Xtrackn's automatic background: the cut's own continuum (Xtrackn's `autobgmin` filter, with its smoothing window, slope and iterations, defaults 2 / 0.1 / 2), plus the coincidences of the background under the gates estimated from the projections, plus Xtrackn's repair of significantly negative channels. It reproduces Xtrackn exactly, including its single-precision arithmetic. The method itself has not been validated: its statistical weights use undocumented constants, the under-gate correction assumes the background's coincidence spectrum looks like the total projection, and the negative-channel repair alters the data rather than estimating background (it can raise small peak areas slightly). Check Auto results against **Normal** background gates before relying on them. A validation on real matrices (known coincident and non-coincident lines) and a better method are planned.
 
 ---
 

@@ -1,4 +1,5 @@
 #include "RunByRunEngine.h"
+#include "Design.h"
 #include <QFileInfo>
 #include <QDir>
 #include <cmath>
@@ -1926,14 +1927,16 @@ DetectorTrajectory RunByRunEngine::processDetectorSingle(int detId, const PassCo
 
         // Load detector d spectrum for run r
         std::vector<double> runSpectrum;
-        QString err;
+        QString err, warn;
         auto tStage = StageTimer::Clock::now();
         const bool readOk = ReadSpectrumData(runPath.toStdString(),
                                              m_config.spectrumFormat,
                                              m_config.spectrumChannels,
                                              detId,
                                              runSpectrum,
-                                             &err);
+                                             &err,
+                                             &warn);
+        if (!warn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", warn);
         tm.read += StageTimer::since(tStage);
         tm.nRead++;
         if (!readOk || runSpectrum.empty()) {
@@ -2191,13 +2194,15 @@ DetectorTrajectory RunByRunEngine::processDetectorChunked(int detId, const PassC
             for (int cr : chunk.runIndices) {
                 if (cr >= static_cast<int>(m_config.runFilePaths.size())) continue;
                 std::vector<double> rSpec;
-                QString rErr;
+                QString rErr, rWarn;
                 if (ReadSpectrumData(m_config.runFilePaths[cr].toStdString(),
                                      m_config.spectrumFormat,
                                      m_config.spectrumChannels,
                                      detId,
                                      rSpec,
-                                     &rErr) && !rSpec.empty()) {
+                                     &rErr,
+                                     &rWarn) && !rSpec.empty()) {
+                    if (!rWarn.isEmpty()) CommandPrompt::logWarning("Run-by-Run", rWarn);
                     for (int ch = 0; ch < m_config.spectrumChannels && ch < static_cast<int>(rSpec.size()); ++ch) {
                         chunkSpec[ch] += rSpec[ch];
                     }

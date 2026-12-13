@@ -1691,13 +1691,17 @@ void QMainCanvas::stepSpectrumIndex(int delta, bool preserveScale)
     }
 
     std::vector<double> spectrumData;
-    QString err;
+    QString err, warn;
     if (!ReadSpectrumData(m_currentSpectrumFile.toStdString(), m_currentSpectrumFormat,
-                          m_currentSpectrumLength, targetIndex, spectrumData, &err) || spectrumData.empty()) {
+                          m_currentSpectrumLength, targetIndex, spectrumData, &err, &warn) || spectrumData.empty()) {
         CommandPrompt::logError(
             "Spectrum",
             QString("Failed to read spectrum #%1: %2").arg(targetIndex).arg(err));
         return;
+    }
+    if (!warn.isEmpty()) {
+        CommandPrompt::logWarning("Spectrum", warn);
+        QMessageBox::warning(this, tr("Incomplete spectrum"), warn);
     }
 
     // Preserve active zoom window and vertical scale before loading new data
@@ -2110,6 +2114,7 @@ void QMainCanvas::stepRun(int delta)
     if (length > 0 && det.fileSize > 0) {
         switch (fmt) {
             case SpectrumFormat::ShortInt16:
+            case SpectrumFormat::SignedShortInt16:
                 totalCount = std::max(1, static_cast<int>(det.fileSize / sizeof(uint16_t)) / length);
                 break;
             case SpectrumFormat::LongInt32:
@@ -2134,8 +2139,8 @@ void QMainCanvas::stepRun(int delta)
     }
 
     std::vector<double> spectrumData;
-    QString err;
-    if (!ReadSpectrumData(targetFilePath.toStdString(), fmt, length, detIndexToLoad, spectrumData, &err) || spectrumData.empty()) {
+    QString err, warn;
+    if (!ReadSpectrumData(targetFilePath.toStdString(), fmt, length, detIndexToLoad, spectrumData, &err, &warn) || spectrumData.empty()) {
         CommandPrompt::logError(
             "Spectrum",
             QString("Failed to read run file %1 (detector #%2): %3")
@@ -2143,6 +2148,10 @@ void QMainCanvas::stepRun(int delta)
                 .arg(detIndexToLoad)
                 .arg(err));
         return;
+    }
+    if (!warn.isEmpty()) {
+        CommandPrompt::logWarning("Spectrum", warn);
+        QMessageBox::warning(this, tr("Incomplete spectrum"), warn);
     }
 
     // Preserve active zoom window and vertical scale

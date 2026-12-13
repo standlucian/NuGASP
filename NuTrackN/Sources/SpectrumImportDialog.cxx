@@ -32,7 +32,8 @@ QString spectrumFormatToString(SpectrumFormat format)
 {
     switch (format) {
         case SpectrumFormat::LongInt32:  return "32-bit int";
-        case SpectrumFormat::ShortInt16: return "16-bit int";
+        case SpectrumFormat::ShortInt16: return "16-bit unsigned int";
+        case SpectrumFormat::SignedShortInt16: return "16-bit signed int";
         case SpectrumFormat::Ascii:      return "ASCII";
         case SpectrumFormat::Float32:    return "32-bit float";
         case SpectrumFormat::Double64:   return "64-bit double";
@@ -338,9 +339,11 @@ void ReadBinaryBlock(std::ifstream &file, int specIdx, int targetLen, std::vecto
 // to the requested format, channel limit, and spectrum index.
 //==============================================================================
 bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int requestedChannels,
-                      int spectrumIndex, std::vector<double> &outData, QString *errorMsg)
+                      int spectrumIndex, std::vector<double> &outData, QString *errorMsg,
+                      QString *warningMsg)
 {
     outData.clear();
+    if (warningMsg) warningMsg->clear();
     std::ifstream file(filename, std::ios::binary);
     if (!file) {
         if (errorMsg) *errorMsg = "Could not open spectrum file.";
@@ -351,11 +354,14 @@ bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int re
     const int specIdx = std::max(0, spectrumIndex);
 
     switch (format) {
-        case SpectrumFormat::LongInt32:
-            ReadBinaryBlock<uint32_t>(file, specIdx, targetLen, outData);
+        case SpectrumFormat::LongInt32:   // GASPware L is signed (background-subtracted cuts can be negative)
+            ReadBinaryBlock<int32_t>(file, specIdx, targetLen, outData);
             break;
         case SpectrumFormat::ShortInt16:
             ReadBinaryBlock<uint16_t>(file, specIdx, targetLen, outData);
+            break;
+        case SpectrumFormat::SignedShortInt16:
+            ReadBinaryBlock<int16_t>(file, specIdx, targetLen, outData);
             break;
         case SpectrumFormat::Float32:
             ReadBinaryBlock<float>(file, specIdx, targetLen, outData);
@@ -398,6 +404,18 @@ bool ReadSpectrumData(const std::string &filename, SpectrumFormat format, int re
     if (outData.empty()) {
         if (errorMsg) *errorMsg = "File contains no readable numeric data for selected format.";
         return false;
+    }
+
+    // A binary spectrum cut short by the end of the file (e.g. the last run of an interrupted acquisition):
+    // Xtrackn refuses it; NuTrackN keeps the part present and says so
+    if (format != SpectrumFormat::Ascii && format != SpectrumFormat::Auto && requestedChannels > 0 &&
+        static_cast<int>(outData.size()) < requestedChannels && warningMsg) {
+        *warningMsg = QString("Spectrum #%1 of %2 is incomplete: the file ends after %3 of its %4 channels. "
+                              "The missing channels are set to 0.")
+                          .arg(specIdx)
+                          .arg(QString::fromStdString(filename))
+                          .arg(outData.size())
+                          .arg(requestedChannels);
     }
 
     // Pad with zeros if requestedChannels is explicitly greater than available
@@ -655,8 +673,9 @@ SpectrumImportDialog::SpectrumImportDialog(const QString &filePath, QWidget *par
     lblFormat->setToolTip(autoDetectTooltip);
     m_comboFormat = new QComboBox(settingsGroup);
     m_comboFormat->setToolTip(autoDetectTooltip);
-    m_comboFormat->addItem(tr("32-bit Integer (Long / uint32_t)"), static_cast<int>(SpectrumFormat::LongInt32));
-    m_comboFormat->addItem(tr("16-bit Integer (Short / uint16_t)"), static_cast<int>(SpectrumFormat::ShortInt16));
+    m_comboFormat->addItem(tr("32-bit Integer (Long, signed, GASPware L)"), static_cast<int>(SpectrumFormat::LongInt32));
+    m_comboFormat->addItem(tr("16-bit Integer (Short, unsigned, GASPware U)"), static_cast<int>(SpectrumFormat::ShortInt16));
+    m_comboFormat->addItem(tr("16-bit Integer (Short, signed, GASPware I)"), static_cast<int>(SpectrumFormat::SignedShortInt16));
     m_comboFormat->addItem(tr("ASCII Text (Whitespace/Column)"), static_cast<int>(SpectrumFormat::Ascii));
     m_comboFormat->addItem(tr("32-bit Float (Real / IEEE-754)"), static_cast<int>(SpectrumFormat::Float32));
     m_comboFormat->addItem(tr("64-bit Double (Float / IEEE-754)"), static_cast<int>(SpectrumFormat::Double64));
@@ -813,6 +832,7 @@ void SpectrumImportDialog::recalculateSpectraCount()
     if (m_detected.fileSize > 0) {
         switch (fmt) {
             case SpectrumFormat::ShortInt16:
+            case SpectrumFormat::SignedShortInt16:
                 totalChannelsForFormat = static_cast<int>(m_detected.fileSize / sizeof(uint16_t));
                 break;
             case SpectrumFormat::LongInt32:
@@ -891,8 +911,8 @@ void SpectrumImportDialog::updatePreview()
     int len = getSelectedLength();
     int specIdx = getSelectedSpectrumIndex();
 
-    QString err;
-    bool ok = ReadSpectrumData(m_filePath.toStdString(), fmt, len, specIdx, m_loadedData, &err);
+    QString err, warn;
+    bool ok = ReadSpectrumData(m_filePath.toStdString(), fmt, len, specIdx, m_loadedData, &err, &warn);
 
     if (!ok || m_loadedData.empty()) {
         m_lblPreviewSummary->setText(tr("⚠️ Failed to parse spectrum with chosen settings"));
@@ -953,6 +973,11 @@ void SpectrumImportDialog::updatePreview()
         if (m_plotPreview) {
             m_plotPreview->setSpectra(m_loadedData, specIdx);
         }
+    }
+
+    if (!warn.isEmpty()) {
+        m_lblPreviewSummary->setText(m_lblPreviewSummary->text() + "\n⚠️ " + warn);
+        CommandPrompt::logWarning("Spectrum", warn, "import_incomplete");
     }
 }
 

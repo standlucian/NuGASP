@@ -22,6 +22,55 @@
 #include <cmath>
 #include <algorithm>
 
+namespace {
+// Auto background (Xtrackn autobg) settings: smoothing window, slope of the window per channel (Xtrackn refuses
+// > 0.30), iterations. Added to a row of background controls; shown only in Auto mode.
+void addAutoBgControls(QWidget *parent, QBoxLayout *row, const MatrixBackgroundConfig &cfg, QLabel *&lbl,
+                       QSpinBox *&win, QDoubleSpinBox *&slope, QSpinBox *&iter)
+{
+    lbl = new QLabel(QObject::tr("Window / slope / iterations:"), parent);
+    lbl->setToolTip(QObject::tr("Xtrackn automatic background: smoothing window [channels], increase of the window "
+                                "per channel, number of iterations (Xtrackn defaults 2 / 0.1 / 2)."));
+    row->addWidget(lbl);
+    win = new QSpinBox(parent);
+    win->setRange(1, 200);
+    win->setValue(cfg.autoWindow);
+    win->setFixedWidth(60);
+    row->addWidget(win);
+    slope = new QDoubleSpinBox(parent);
+    slope->setRange(0.0, 0.30);
+    slope->setDecimals(3);
+    slope->setSingleStep(0.01);
+    slope->setValue(cfg.autoSlope);
+    slope->setFixedWidth(70);
+    row->addWidget(slope);
+    iter = new QSpinBox(parent);
+    iter->setRange(1, 50);
+    iter->setValue(cfg.autoIterations);
+    iter->setFixedWidth(55);
+    row->addWidget(iter);
+}
+
+void readAutoBgControls(MatrixBackgroundConfig &cfg, QSpinBox *win, QDoubleSpinBox *slope, QSpinBox *iter)
+{
+    if (win) cfg.autoWindow = win->value();
+    if (slope) cfg.autoSlope = static_cast<float>(slope->value());
+    if (iter) cfg.autoIterations = iter->value();
+}
+
+void showAutoBgControls(bool autoMode, bool enabled, QLabel *corrLbl, QDoubleSpinBox *corr, QLabel *lbl,
+                        QSpinBox *win, QDoubleSpinBox *slope, QSpinBox *iter)
+{
+    if (corrLbl) corrLbl->setVisible(!autoMode);
+    if (corr) corr->setVisible(!autoMode);
+    for (QWidget *w : {static_cast<QWidget *>(lbl), static_cast<QWidget *>(win), static_cast<QWidget *>(slope),
+                       static_cast<QWidget *>(iter)}) {
+        if (w) { w->setVisible(autoMode); w->setEnabled(enabled); }
+    }
+}
+} // namespace
+
+
 //==============================================================================
 // Matrix1DPreviewWidget Implementation
 //==============================================================================
@@ -515,7 +564,7 @@ void MatrixDialog::setupUI()
     m_comboBgMode = new QComboBox(grpBg);
     // User requested order: Normal -> Auto -> Common
     m_comboBgMode->addItem(tr("Normal / Local"), static_cast<int>(MatrixBgMode::Normal));
-    m_comboBgMode->addItem(tr("Auto / SNIP"), static_cast<int>(MatrixBgMode::Auto));
+    m_comboBgMode->addItem(tr("Auto (Xtrackn)"), static_cast<int>(MatrixBgMode::Auto));
     m_comboBgMode->addItem(tr("Common / Projection"), static_cast<int>(MatrixBgMode::Common));
 
     if (m_reader) {
@@ -536,6 +585,8 @@ void MatrixDialog::setupUI()
     m_spinCorrFactor->setValue(m_reader ? m_reader->getBackgroundConfig().correctionFactor : 1.00);
     m_spinCorrFactor->setFixedWidth(80);
     bgTopRow->addWidget(m_spinCorrFactor);
+    addAutoBgControls(grpBg, bgTopRow, m_reader ? m_reader->getBackgroundConfig() : MatrixBackgroundConfig{},
+                      m_lblAutoParams, m_spinAutoWindow, m_spinAutoSlope, m_spinAutoIter);
 
     bgLayout->addLayout(bgTopRow);
 
@@ -551,6 +602,9 @@ void MatrixDialog::setupUI()
             this, &MatrixDialog::onBackgroundConfigChanged);
     connect(m_spinCorrFactor, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, &MatrixDialog::onBackgroundConfigChanged);
+    connect(m_spinAutoWindow, QOverload<int>::of(&QSpinBox::valueChanged), this, &MatrixDialog::onBackgroundConfigChanged);
+    connect(m_spinAutoSlope, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MatrixDialog::onBackgroundConfigChanged);
+    connect(m_spinAutoIter, QOverload<int>::of(&QSpinBox::valueChanged), this, &MatrixDialog::onBackgroundConfigChanged);
 
     onBackgroundConfigChanged();
 
@@ -608,8 +662,8 @@ void MatrixDialog::updatePreview()
     bool isAutoBg = (bgEnabled && m_comboBgMode && static_cast<MatrixBgMode>(m_comboBgMode->currentData().toInt()) == MatrixBgMode::Auto);
 
     if (isAutoBg && !data.empty()) {
-        double corrFactor = m_spinCorrFactor ? m_spinCorrFactor->value() : 1.0;
-        std::vector<double> bgData = m_reader->computeSnipBackground(data, 20, corrFactor);
+        saveBackgroundConfig();
+        std::vector<double> bgData = m_reader->getAutoProjectionBackground(useProjY ? 2 : 1);
         m_plotPreview->setSpectrum(data, label, m_isCalibrated, m_calibA0, m_calibA1, m_calibA2, bgData);
     } else {
         m_plotPreview->setSpectrum(data, label, m_isCalibrated, m_calibA0, m_calibA1, m_calibA2);
@@ -634,6 +688,9 @@ void MatrixDialog::onBackgroundConfigChanged()
     m_comboBgMode->setEnabled(enabled);
     if (m_lblCorrFactorPrompt) m_lblCorrFactorPrompt->setEnabled(enabled);
     m_spinCorrFactor->setEnabled(enabled);
+    showAutoBgControls(m_comboBgMode->currentData().toInt() == static_cast<int>(MatrixBgMode::Auto), enabled,
+                       m_lblCorrFactorPrompt, m_spinCorrFactor, m_lblAutoParams, m_spinAutoWindow, m_spinAutoSlope,
+                       m_spinAutoIter);
 
     if (!enabled) {
         m_lblBgHelp->setText(tr("Background subtraction disabled. Coincidence cuts will extract raw, unsubtracted slices."));
@@ -646,10 +703,10 @@ void MatrixDialog::onBackgroundConfigChanged()
     int modeVal = m_comboBgMode->currentData().toInt();
     QString modeLabel = "Normal/Local";
     if (modeVal == static_cast<int>(MatrixBgMode::Normal)) {
-        m_lblBgHelp->setText(tr("Normal/Local background: Estimates local baseline between gate boundaries and subtracts scaled projection."));
+        m_lblBgHelp->setText(tr("Normal background (Xtrackn): subtracts the background gates, scaled by peak-gate width / background-gate width and rounded to half counts. With the peak gate alone nothing is subtracted."));
     } else if (modeVal == static_cast<int>(MatrixBgMode::Auto)) {
-        modeLabel = "Auto/SNIP";
-        m_lblBgHelp->setText(tr("Auto/SNIP background: Non-linear iterative peak-clipping filter stripping continuum background from cut spectrum."));
+        modeLabel = "Auto (Xtrackn)";
+        m_lblBgHelp->setText(tr("Auto background (Xtrackn): removes the cut's own continuum (autobgmin filter) and the coincidences of the background under the gates, estimated from the projections. Still to be checked and improved, see the manual."));
     } else {
         modeLabel = "Common/Projection";
         m_lblBgHelp->setText(tr("Common background (GASPware trackn.F): Subtracts total projection scaled by fraction of counts in gate × correction factor: pfacs = (Gate Counts / Total Projection) × %1.")
@@ -669,10 +726,11 @@ void MatrixDialog::saveBackgroundConfig()
 {
     if (!m_reader || !m_chkEnableBg || !m_comboBgMode || !m_spinCorrFactor) return;
 
-    MatrixBackgroundConfig cfg;
+    MatrixBackgroundConfig cfg = m_reader->getBackgroundConfig();
     cfg.enabled = m_chkEnableBg->isChecked();
     cfg.mode = static_cast<MatrixBgMode>(m_comboBgMode->currentData().toInt());
     cfg.correctionFactor = m_spinCorrFactor->value();
+    readAutoBgControls(cfg, m_spinAutoWindow, m_spinAutoSlope, m_spinAutoIter);
     m_reader->setBackgroundConfig(cfg);
 }
 
@@ -715,7 +773,7 @@ void MatrixDialog::onLoadProjectionClicked()
         MatrixBgMode mode = m_reader->getBackgroundConfig().mode;
         bgDesc = (mode == MatrixBgMode::Common) ? QString("Common (factor %1)").arg(m_reader->getBackgroundConfig().correctionFactor, 0, 'f', 2) :
                  (mode == MatrixBgMode::Normal) ? "Normal/Local" :
-                 (mode == MatrixBgMode::Auto) ? "Auto/SNIP" : "None";
+                 (mode == MatrixBgMode::Auto) ? "Auto (Xtrackn)" : "None";
     }
     CommandPrompt::logDebug(
         "Matrix",
@@ -726,7 +784,7 @@ void MatrixDialog::onLoadProjectionClicked()
     bool isAutoBg = (bgEnabled && m_reader->getBackgroundConfig().mode == MatrixBgMode::Auto);
 
     if (isAutoBg) {
-        std::vector<double> bgData = m_reader->computeSnipBackground(data, 20, m_reader->getBackgroundConfig().correctionFactor);
+        std::vector<double> bgData = m_reader->getAutoProjectionBackground(useProjY ? 2 : 1);
         QString bgTitle = QString("%1 [Auto BG] %2").arg(suffix).arg(m_reader->getFileName());
         emit loadProjectionRequested(data, title, bgData, bgTitle);
     } else {
@@ -968,7 +1026,7 @@ void MatrixGateDialog::setupUI()
     m_comboBgMode = new QComboBox(grpGate);
     // User requested order: Normal -> Auto -> Common
     m_comboBgMode->addItem(tr("Normal (Local Baseline)"), static_cast<int>(MatrixBgMode::Normal));
-    m_comboBgMode->addItem(tr("Auto (SNIP Filter)"), static_cast<int>(MatrixBgMode::Auto));
+    m_comboBgMode->addItem(tr("Auto (Xtrackn)"), static_cast<int>(MatrixBgMode::Auto));
     m_comboBgMode->addItem(tr("Common (Projection)"), static_cast<int>(MatrixBgMode::Common));
 
     if (m_reader) {
@@ -989,6 +1047,8 @@ void MatrixGateDialog::setupUI()
     m_spinCorrFactor->setValue(m_reader ? m_reader->getBackgroundConfig().correctionFactor : 1.00);
     m_spinCorrFactor->setFixedWidth(80);
     bgRow->addWidget(m_spinCorrFactor);
+    addAutoBgControls(grpGate, bgRow, m_reader ? m_reader->getBackgroundConfig() : MatrixBackgroundConfig{},
+                      m_lblAutoParams, m_spinAutoWindow, m_spinAutoSlope, m_spinAutoIter);
 
     bgRow->addStretch(1);
     gateLayout->addLayout(bgRow);
@@ -1005,6 +1065,9 @@ void MatrixGateDialog::setupUI()
             this, &MatrixGateDialog::onBackgroundSettingsChanged);
     connect(m_spinCorrFactor, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, &MatrixGateDialog::onBackgroundSettingsChanged);
+    connect(m_spinAutoWindow, QOverload<int>::of(&QSpinBox::valueChanged), this, &MatrixGateDialog::onBackgroundSettingsChanged);
+    connect(m_spinAutoSlope, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &MatrixGateDialog::onBackgroundSettingsChanged);
+    connect(m_spinAutoIter, QOverload<int>::of(&QSpinBox::valueChanged), this, &MatrixGateDialog::onBackgroundSettingsChanged);
 
     onBackgroundSettingsChanged();
 
@@ -1132,12 +1195,16 @@ void MatrixGateDialog::onBackgroundSettingsChanged()
     if (m_comboBgMode) m_comboBgMode->setEnabled(enabled);
     if (m_lblCorrFactorPrompt) m_lblCorrFactorPrompt->setEnabled(enabled);
     if (m_spinCorrFactor) m_spinCorrFactor->setEnabled(enabled);
+    showAutoBgControls(m_comboBgMode && m_comboBgMode->currentData().toInt() == static_cast<int>(MatrixBgMode::Auto),
+                       enabled, m_lblCorrFactorPrompt, m_spinCorrFactor, m_lblAutoParams, m_spinAutoWindow,
+                       m_spinAutoSlope, m_spinAutoIter);
 
     if (m_reader && m_chkEnableBg && m_comboBgMode && m_spinCorrFactor) {
-        MatrixBackgroundConfig cfg;
+        MatrixBackgroundConfig cfg = m_reader->getBackgroundConfig();
         cfg.enabled = enabled;
         cfg.mode = static_cast<MatrixBgMode>(m_comboBgMode->currentData().toInt());
         cfg.correctionFactor = m_spinCorrFactor->value();
+        readAutoBgControls(cfg, m_spinAutoWindow, m_spinAutoSlope, m_spinAutoIter);
         m_reader->setBackgroundConfig(cfg);
     }
 
@@ -1177,7 +1244,7 @@ void MatrixGateDialog::updateGatePreview()
             MatrixBgMode mode = m_reader->getBackgroundConfig().mode;
             if (mode == MatrixBgMode::Auto) {
                 m_lblBgStats->setText(
-                    QString("BG Mode: Auto (SNIP) | Subtracted BG: %1 cts | Net: %2 cts")
+                    QString("BG Mode: Auto (Xtrackn) | Subtracted BG: %1 cts | Net: %2 cts")
                         .arg(QLocale().toString(static_cast<qlonglong>(std::round(bgCounts))))
                         .arg(QLocale().toString(static_cast<qlonglong>(std::round(netCounts))))
                 );
@@ -1202,18 +1269,17 @@ void MatrixGateDialog::updateGatePreview()
                     );
                 } else {
                     m_lblBgStats->setText(
-                        QString("Normal BG (Single gate trapezoid) | pfacs = %1 (%2%) | Subtracted BG: %3 cts | Net: %4 cts")
-                            .arg(backfac, 0, 'f', 4)
-                            .arg(backfac * 100.0, 0, 'f', 2)
-                            .arg(QLocale().toString(static_cast<qlonglong>(std::round(bgCounts))))
+                        QString("Normal BG: no background gate defined, nothing subtracted (add background gates) | Counts: %1")
                             .arg(QLocale().toString(static_cast<qlonglong>(std::round(netCounts))))
                     );
                 }
             }
         } else {
             m_lblBgStats->setText(
-                QString("Raw Coincidence Gate (No Subtraction) | Counts: %1")
-                    .arg(QLocale().toString(static_cast<qlonglong>(std::round(rawCounts))))
+                (m_gates.size() > 1
+                     ? QString("Sum of %1 gates (No Subtraction) | Counts: %2").arg(m_gates.size())
+                     : QString("Raw Coincidence Gate (No Subtraction) | Counts: %1"))
+                    .arg(QLocale().toString(static_cast<qlonglong>(std::round(netCounts))))
             );
         }
     }

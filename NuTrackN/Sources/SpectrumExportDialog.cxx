@@ -54,20 +54,28 @@ void writeBinarySpectrum(std::ostream &file,
         file.write(reinterpret_cast<const char*>(buf.data()), buf.size() * sizeof(float));
     } else if (format == SpectrumFormat::Double64) {
         file.write(reinterpret_cast<const char*>(outData.data()), n * sizeof(double));
-    } else if (format == SpectrumFormat::ShortInt16) {
+    } else if (format == SpectrumFormat::ShortInt16) {          // GASPware U: unsigned
         std::vector<uint16_t> buf(n);
         for (size_t i = 0; i < n; ++i) {
             double v = std::max(0.0, std::min(65535.0, std::round(outData[i])));
             buf[i] = static_cast<uint16_t>(v);
         }
         file.write(reinterpret_cast<const char*>(buf.data()), buf.size() * sizeof(uint16_t));
-    } else { // LongInt32 (default GASPware L)
-        std::vector<uint32_t> buf(n);
+    } else if (format == SpectrumFormat::SignedShortInt16) {    // GASPware I: signed
+        std::vector<int16_t> buf(n);
         for (size_t i = 0; i < n; ++i) {
-            double v = std::max(0.0, std::min(4294967295.0, std::round(outData[i])));
-            buf[i] = static_cast<uint32_t>(v);
+            double v = std::max(-32768.0, std::min(32767.0, std::round(outData[i])));
+            buf[i] = static_cast<int16_t>(v);
         }
-        file.write(reinterpret_cast<const char*>(buf.data()), buf.size() * sizeof(uint32_t));
+        file.write(reinterpret_cast<const char*>(buf.data()), buf.size() * sizeof(int16_t));
+    } else { // LongInt32 (default GASPware L): signed, so background-subtracted negatives are kept
+        // (rounded to the nearest count; Xtrackn truncates toward zero)
+        std::vector<int32_t> buf(n);
+        for (size_t i = 0; i < n; ++i) {
+            double v = std::max(-2147483648.0, std::min(2147483647.0, std::round(outData[i])));
+            buf[i] = static_cast<int32_t>(v);
+        }
+        file.write(reinterpret_cast<const char*>(buf.data()), buf.size() * sizeof(int32_t));
     }
 }
 
@@ -105,7 +113,8 @@ bool WriteSpectrumData(const std::string &filename,
     size_t bytesPerCh = 4;
     switch (format) {
         case SpectrumFormat::Double64:   bytesPerCh = 8; break;
-        case SpectrumFormat::ShortInt16: bytesPerCh = 2; break;
+        case SpectrumFormat::ShortInt16:
+        case SpectrumFormat::SignedShortInt16: bytesPerCh = 2; break;
         default:                         bytesPerCh = 4; break;
     }
     size_t specBytes = static_cast<size_t>(requestedChannels) * bytesPerCh;
@@ -364,11 +373,12 @@ SpectrumExportDialog::SpectrumExportDialog(const std::vector<double> &data,
     // 2. Format
     auto *formatLabel = new QLabel(tr("Format:"), this);
     m_formatCombo = new QComboBox(this);
-    m_formatCombo->addItem(tr("Long (32-bit Integer, GASPware L)"), static_cast<int>(SpectrumFormat::LongInt32));
+    m_formatCombo->addItem(tr("Long (32-bit signed Integer, GASPware L)"), static_cast<int>(SpectrumFormat::LongInt32));
     m_formatCombo->addItem(tr("Float (32-bit Float, GASPware R)"), static_cast<int>(SpectrumFormat::Float32));
     m_formatCombo->addItem(tr("Double (64-bit Float, GASPware D)"), static_cast<int>(SpectrumFormat::Double64));
     m_formatCombo->addItem(tr("ASCII Fortran (10I9 format, GASPware A)"), static_cast<int>(SpectrumFormat::Ascii));
-    m_formatCombo->addItem(tr("Short (16-bit Integer)"), static_cast<int>(SpectrumFormat::ShortInt16));
+    m_formatCombo->addItem(tr("Short (16-bit unsigned Integer, GASPware U)"), static_cast<int>(SpectrumFormat::ShortInt16));
+    m_formatCombo->addItem(tr("Short (16-bit signed Integer, GASPware I)"), static_cast<int>(SpectrumFormat::SignedShortInt16));
 
     // Match initial format
     int fmtIdx = 0;
@@ -611,7 +621,8 @@ void SpectrumExportDialog::updateSizeEstimate()
     size_t bytesPerCh = 4;
     switch (fmt) {
         case SpectrumFormat::Double64:   bytesPerCh = 8; break;
-        case SpectrumFormat::ShortInt16: bytesPerCh = 2; break;
+        case SpectrumFormat::ShortInt16:
+        case SpectrumFormat::SignedShortInt16: bytesPerCh = 2; break;
         case SpectrumFormat::Ascii:      bytesPerCh = 0; break;
         default:                         bytesPerCh = 4; break;
     }
@@ -642,8 +653,8 @@ void SpectrumExportDialog::updateSizeEstimate()
         note += QString(" (zero-padded from %1 ch)").arg(srcSize);
     }
 
-    if (m_hasNegativeCounts && (fmt == SpectrumFormat::LongInt32 || fmt == SpectrumFormat::ShortInt16)) {
-        note += QString("\nWarning: Negative counts (min %1) will be clamped to 0 in unsigned integer format; use Float32, Double64, or ASCII to preserve them.")
+    if (m_hasNegativeCounts && fmt == SpectrumFormat::ShortInt16) {
+        note += QString("\nWarning: Negative counts (min %1) will be clamped to 0 in unsigned 16-bit format; use Long, signed Short, Float32, Double64 or ASCII to preserve them.")
                     .arg(m_minCount, 0, 'g', 4);
     }
 

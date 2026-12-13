@@ -106,6 +106,11 @@ private:
     QComboBox *m_comboBgMode{nullptr};
     QLabel *m_lblCorrFactorPrompt{nullptr};
     QDoubleSpinBox *m_spinCorrFactor{nullptr};
+    // Auto mode (Xtrackn autobg) settings
+    QLabel *m_lblAutoParams{nullptr};
+    QSpinBox *m_spinAutoWindow{nullptr};
+    QDoubleSpinBox *m_spinAutoSlope{nullptr};
+    QSpinBox *m_spinAutoIter{nullptr};
     QLabel *m_lblBgHelp{nullptr};
 
     // 1D Preview Controls
@@ -188,6 +193,11 @@ private:
     QComboBox *m_comboBgMode{nullptr};
     QLabel *m_lblCorrFactorPrompt{nullptr};
     QDoubleSpinBox *m_spinCorrFactor{nullptr};
+    // Auto mode (Xtrackn autobg) settings
+    QLabel *m_lblAutoParams{nullptr};
+    QSpinBox *m_spinAutoWindow{nullptr};
+    QDoubleSpinBox *m_spinAutoSlope{nullptr};
+    QSpinBox *m_spinAutoIter{nullptr};
     QLabel *m_lblBgStats{nullptr};
 
     // 1D Preview Controls
