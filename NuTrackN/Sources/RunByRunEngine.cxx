@@ -607,7 +607,10 @@ void buildBoundRegions(const std::vector<double> &spectrum,
         reg.slopeSnip = (reg.meanSnip > 0.25)
             ? std::clamp(rawSlope, -maxAbsSlope, maxAbsSlope)
             : 0.0;
-        reg.initBkg = (reg.meanSnip > 0.25) ? std::min(reg.meanSnip, std::max(edgeMinBkg, edgeMeanBkg)) : edgeMinBkg;
+        // Background level from the region edges (3 channels each side, ~2.5 FWHM from the peaks): on in-beam
+        // spectra SNIP lies 15-45 % below the local background (it follows the counting noise down and clips
+        // the weak unresolved lines under the anchors), the edge average matches a free fit to ~1 %.
+        reg.initBkg = edgeMeanBkg;
     }
 }
 
@@ -1292,10 +1295,10 @@ bool RunByRunEngine::fitSpectrumBound(const std::vector<double> &spectrum,
             minimizer->FixVariable(nE + 1);
         }
 
-        // Region SNIP-scaled backgrounds B0_r (tightly bounded around SNIP continuum regions[r].initBkg)
+        // Region backgrounds B0_r, bounded around the edge average regions[r].initBkg
         const int bkgOffset = nE + 2;
         for (int r = 0; r < nReg; ++r) {
-            const double snipRef = regions[r].initBkg;
+            const double edgeRef = regions[r].initBkg;
             double minPeakAmpl = 1e9;
             for (int pIdx : regions[r].peakIndices) {
                 if (pIdx >= 0 && pIdx < nActive) {
@@ -1304,16 +1307,18 @@ bool RunByRunEngine::fitSpectrumBound(const std::vector<double> &spectrum,
             }
             if (minPeakAmpl > 1e8) minPeakAmpl = 10.0;
 
-            const double minB = std::max(0.0, 0.85 * snipRef - 0.5);
-            const double maxHeadroom = std::max(1.0, 0.15 * snipRef + 0.5 * std::sqrt(std::max(1.0, snipRef)));
-            const double maxB = snipRef + std::min(maxHeadroom, std::max(0.5, 0.15 * minPeakAmpl));
+            // Band: 3 sigma of the 6-channel edge average's counting noise + 10 % for edge structure.
+            // Upward, also at most 0.15 x the smallest peak height, so the background cannot take over a peak.
+            const double halfBand = std::max(1.0, 3.0 * std::sqrt(std::max(1.0, edgeRef) / 6.0) + 0.10 * edgeRef);
+            const double minB = std::max(0.0, edgeRef - halfBand);
+            const double maxB = edgeRef + std::min(halfBand, std::max(0.5, 0.15 * minPeakAmpl));
             const double initB = (r < static_cast<int>(outRegionBkgs.size()) && outRegionBkgs[r] >= 0.0)
                                  ? std::clamp(outRegionBkgs[r], minB, maxB)
-                                 : std::clamp(snipRef, minB, maxB);
+                                 : std::clamp(edgeRef, minB, maxB);
             minimizer->SetLimitedVariable(bkgOffset + r,
                                           Form("B0_%d", r),
                                           initB,
-                                          std::max(0.05, 0.03 * snipRef + 0.05),
+                                          std::max(0.05, 0.03 * edgeRef + 0.05),
                                           minB,
                                           maxB);
         }
